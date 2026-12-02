@@ -239,6 +239,9 @@ export const getModeCatalog = () => agent.call('modes.catalog', {});
 /** 用编辑中的内容算最终系统提示与不可用清单（不落库） */
 export const previewMode = (input: AgentModeInput) => agent.call('modes.preview', input);
 
+/** 创造模式（内置、不可改）的最终系统提示：设置页查看用 */
+export const previewCreatorMode = () => agent.call('modes.creator.preview', {});
+
 /** 通用模式设置（生效提示词 / 是否自定义 / 默认提示词 / 默认模型） */
 export const getGeneralMode = () => agent.call('modes.general.get', {});
 

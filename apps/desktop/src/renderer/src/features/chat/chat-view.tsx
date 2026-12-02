@@ -23,6 +23,7 @@ import { conversationKey, useConversation } from './hooks/use-conversation';
 import { useConversationOutputs } from './lib/conversation-outputs';
 import { findToolItem } from './lib/thread';
 import { FileViewerProvider } from '../viewer/file-viewer';
+import { CREATOR_MODE_ID } from '../../../../shared/modes';
 import { writeModePreference } from '../modes/mode-preference';
 import { useHostStatus, useModelOptions } from '../llm/api';
 import { CanvasAutoOpen } from '../canvas/canvas-auto-open';
@@ -39,6 +40,7 @@ export function ChatView({
   headerInset,
   onDeleted,
   embedded = false,
+  initialDraft,
 }: {
   id: string;
   /** 账号下至少有一个已启用的模型（host.status.hasModels）；没有时引导去添加 API 连接，不能发送 */
@@ -53,6 +55,8 @@ export function ChatView({
    * 而是盖在对话上（关掉回到对话）
    */
   embedded?: boolean;
+  /** 打开时预填进输入框的文字（不自动发送） */
+  initialDraft?: string;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -174,6 +178,7 @@ export function ChatView({
       <CanvasOpenerContext.Provider value={embedded ? outerCanvasOpener : (target) => side.openCanvas(target.canvasId)}>
       <div className="relative flex h-full w-full overflow-clip">
         <ChatThread
+          initialDraft={initialDraft}
           title={title}
           headerInset={headerInset}
           headerTitle={
@@ -277,8 +282,8 @@ export function ChatView({
           onChangeWorkspace={() => void changeWorkspace()}
           modeId={conv?.modeId ?? null}
           onModeChange={(modeId) => {
-            // 记成最近用的模式：之后新建会话默认带上
-            writeModePreference(modeId);
+            // 记成最近用的模式：之后新建会话默认带上。创造模式不记——它是临时来造模式的，新会话不该默认落到它
+            if (modeId !== CREATOR_MODE_ID) writeModePreference(modeId);
             update.mutate({ modeId });
           }}
         />

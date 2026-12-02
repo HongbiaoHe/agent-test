@@ -422,6 +422,8 @@ export const rpcSchemas = {
   'modes.catalog': z.object({}),
   /** 用编辑中的内容算最终系统提示与不可用清单（不落库） */
   'modes.preview': AgentModeInputSchema,
+  /** 创造模式（内置、不可改）的最终系统提示，设置页查看用 */
+  'modes.creator.preview': z.object({}),
   'modes.general.get': z.object({}),
   /** 整份覆盖；systemPrompt 为 null = 恢复默认提示词 */
   'modes.general.update': GeneralModeSettingsSchema,
@@ -627,6 +629,7 @@ export interface RpcResults {
   'modes.delete': { ok: true };
   'modes.catalog': ModeCatalog;
   'modes.preview': ModePreview;
+  'modes.creator.preview': ModePreview;
   'modes.general.get': GeneralModeView;
   'modes.general.update': GeneralModeView;
   'modes.general.preview': ModePreview;
