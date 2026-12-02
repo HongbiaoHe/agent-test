@@ -2,7 +2,7 @@
  * 剪辑器的文档状态机（纯 reducer，单测见 document.test.ts）：载入 / 编辑（撤销栈）/ 自动保存 / 外部修改与冲突。
  * 副作用（读写 RPC、防抖定时器、事件订阅）在 use-video-document.ts，这里只管状态怎么变。
  */
-import { projectFingerprint, type VideoProject } from '@agent-test/video-schema';
+import { normalizeTracks, projectFingerprint, type VideoProject } from '@agent-test/video-schema';
 import type { VideoProjectFile } from '../../../../../shared/rpc';
 import { createHistory, type History, pushHistory, redoHistory, undoHistory } from './history';
 import { classifyFileChange } from './sync';
@@ -125,7 +125,8 @@ export function docReducer(s: DocState, a: DocAction): DocState {
       return { ...s, phase: s.history ? s.phase : 'error', error: a.error };
     case 'edit': {
       if (!s.history) return s;
-      const project = typeof a.project === 'function' ? a.project(s.history.present) : a.project;
+      // 每次编辑后把同一条轨上重叠的音频 / 叠加片段分到别的轨、收掉空轨（没有重叠时原样返回）
+      const project = normalizeTracks(typeof a.project === 'function' ? a.project(s.history.present) : a.project);
       if (project === s.history.present) return s;
       const coalesce = !!a.key && s.lastEdit?.key === a.key && a.at - s.lastEdit.at < COALESCE_MS;
       return {

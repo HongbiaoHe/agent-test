@@ -14,6 +14,7 @@ import {
   type ReviewFile,
   ReviewFileSchema,
   reviewPathOf,
+  visualClips,
 } from '@agent-test/video-schema';
 import type {
   HostEvent,
@@ -216,7 +217,7 @@ export class VideoService {
     const absBySrc = new Map<string, string>();
     for (const src of projectSources(project)) absBySrc.set(src, await resolveExisting(root, src));
     const audioBySrc = new Map<string, boolean>();
-    for (const clip of project.video) {
+    for (const clip of visualClips(project)) {
       if (clip.type !== 'video' || audioBySrc.has(clip.src)) continue;
       const abs = absBySrc.get(clip.src) ?? '';
       audioBySrc.set(clip.src, (await probeMedia(ffprobe, abs, clip.src)).hasAudio);

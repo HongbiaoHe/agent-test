@@ -1,5 +1,5 @@
 /**
- * 检查器：选中片段的可编辑字段（视频 / 图片 / 音频 / 字幕）+ 工程全局设置。
+ * 检查器：选中片段的可编辑字段（视频 / 图片 / 叠加片段 / 音频 / 字幕）+ 工程全局设置。
  * 每次改动经 lib/edit.ts 夹到 schema 允许的范围，合并键 = 对象 id + 字段（连续拖滑块只算一步撤销）。
  */
 import {
@@ -7,6 +7,7 @@ import {
   AUDIO_ROLES,
   type AudioRole,
   type ImageClip,
+  type OverlayClip,
   SUBTITLE_STYLES,
   type SubtitleCue,
   type VideoClip,
@@ -33,6 +34,7 @@ import {
   trimVideoClip,
   updateAudioClip,
   updateCue,
+  updateOverlayClip,
   updateTrackClip,
 } from '../lib/edit';
 import { formatTime } from '../lib/timeline';
@@ -91,6 +93,16 @@ export function Inspector({
             </Button>
             <RemoveButton onClick={remove} />
           </div>
+        </>
+      );
+    }
+  } else if (selection?.kind === 'overlay') {
+    const clip = project.overlays.find((c) => c.id === selection.id);
+    if (clip) {
+      body = (
+        <>
+          <OverlayClipFields clip={clip} project={project} edit={edit} />
+          <RemoveButton onClick={remove} />
         </>
       );
     }
@@ -211,6 +223,78 @@ function ImageClipFields({ clip, project, edit }: { clip: ImageClip; project: Vi
           )
         }
       />
+    </>
+  );
+}
+
+/** 叠加片段：起点 + 视频的入出点与原声音量 / 图片的时长。换轨在时间线上上下拖 */
+function OverlayClipFields({ clip, project, edit }: { clip: OverlayClip; project: VideoProject; edit: Edit }) {
+  const { t } = useTranslation();
+  const set = (field: string, fn: (c: OverlayClip) => OverlayClip) =>
+    edit(updateOverlayClip(project, clip.id, fn), `${clip.id}:${field}`);
+  return (
+    <>
+      <SectionTitle
+        title={t(clip.type === 'video' ? 'video.inspector.overlayVideoClip' : 'video.inspector.overlayImageClip')}
+        src={clip.src}
+      />
+      <p className="text-xs text-muted-foreground">{t('video.inspector.overlayHint')}</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
+        <dt className="text-muted-foreground">{t('video.inspector.track')}</dt>
+        <dd>{t('video.timeline.overlayTrack', { n: clip.track + 1 })}</dd>
+      </dl>
+      <NumberField
+        label={t('video.inspector.start')}
+        value={clip.start}
+        min={0}
+        max={Math.max(3600, clip.start)}
+        onChange={(v) => set('start', (c) => ({ ...c, start: Math.max(0, Math.round(v * 1000) / 1000) }))}
+      />
+      {clip.type === 'image' ? (
+        <NumberField
+          label={t('video.inspector.clipDuration')}
+          value={clip.duration}
+          min={MIN_SPAN}
+          max={MAX_IMAGE_DURATION}
+          onChange={(v) => set('duration', (c) => (c.type === 'image' ? { ...c, duration: clampImageDuration(v) } : c))}
+        />
+      ) : (
+        <>
+          <NumberField
+            label={t('video.inspector.inPoint')}
+            value={clip.inPoint}
+            min={0}
+            max={clip.sourceDuration - MIN_SPAN}
+            slider
+            hint={t('video.inspector.sourceDuration', { duration: formatTime(clip.sourceDuration) })}
+            onChange={(v) => set('in', (c) => (c.type === 'video' ? trimVideoClip(c, { inPoint: v }) : c))}
+          />
+          <NumberField
+            label={t('video.inspector.outPoint')}
+            value={clip.outPoint}
+            min={MIN_SPAN}
+            max={clip.sourceDuration}
+            slider
+            onChange={(v) => set('out', (c) => (c.type === 'video' ? trimVideoClip(c, { outPoint: v }) : c))}
+          />
+          <NumberField
+            label={t('video.inspector.volume')}
+            value={clip.volume}
+            min={0}
+            max={MAX_VOLUME}
+            step={0.05}
+            slider
+            onChange={(v) => set('volume', (c) => (c.type === 'video' ? { ...c, volume: clampVolume(v) } : c))}
+          />
+          <label className="flex items-center justify-between gap-2 text-sm">
+            {t('video.inspector.mute')}
+            <Switch
+              checked={clip.volume === 0}
+              onCheckedChange={(muted) => set('mute', (c) => (c.type === 'video' ? { ...c, volume: muted ? 0 : 1 } : c))}
+            />
+          </label>
+        </>
+      )}
     </>
   );
 }

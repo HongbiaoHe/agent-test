@@ -10,6 +10,7 @@ import {
   PROJECT_FILE_SUFFIX,
   projectDuration,
   type VideoProject,
+  visualClips,
 } from '@agent-test/video-schema';
 import type { VideoProjectFile, VideoProjectSummary } from '../../shared/rpc';
 import { hostI18n } from '../i18n';
@@ -128,7 +129,7 @@ export async function readProjectFile(root: string, rel: string): Promise<VideoP
 
 /** 工程引用的全部素材路径（去重，按出现顺序） */
 export function projectSources(project: VideoProject): string[] {
-  return [...new Set([...project.video.map((c) => c.src), ...project.audio.map((c) => c.src)])];
+  return [...new Set([...visualClips(project).map((c) => c.src), ...project.audio.map((c) => c.src)])];
 }
 
 /** 工作区里不存在（或不是文件、或出域）的素材路径 */

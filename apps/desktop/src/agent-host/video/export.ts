@@ -8,8 +8,10 @@
  *   保证 concat 时每段音视频都在、时长对齐；
  * - concat 成主视频 + 主音轨；有转场时逐个接缝合并：有转场的接缝画面用 xfade（在 gbrp 上做，与剪辑器 WebGL 预览
  *   同在 RGB 上算同一套公式）、原声用 acrossfade（线性），偏移 = 下一段在成片里的起点；没有转场的接缝两两 concat；
+ * - 叠加轨每段一路输入，按轨号从低到高逐个 overlay 到主画面上（enable 限定在它的时间段内，起点用 setpts 平移）：
+ *   视频等比缩放后补黑边（整幅盖住下层）；图片等比缩放、四周补透明（透明处与四周透出下层）；
  * - 音频轨每段：atrim 由输入端 -ss/-t 完成 → 音量 → 淡入淡出 → adelay 延到 start → 与主音轨 amix
- *   （normalize=0：不按路数压低音量；duration=first：以主音轨即视频轨长度为准）；
+ *   （normalize=0：不按路数压低音量；duration=first：以主音轨即视频轨长度为准）；叠加轨视频的原声同样延到 start 后混进去；
  * - 字幕：生成 ASS（3 种预设样式）后用 libass 的 subtitles 滤镜烧录；尺寸与断行和预览共用
  *   @agent-test/video-schema 的 subtitleLayout / wrapSubtitle（断行由剪辑器量宽后随导出请求传来）；
  * - 输出：H.264 + yuv420p + AAC，+faststart，-t 截到视频轨总长。
@@ -19,6 +21,7 @@ import {
   clipDuration,
   type LaidOutClip,
   layoutVideoTrack,
+  type OverlayClip,
   projectDuration,
   SUBTITLE_FONT_FAMILY,
   SUBTITLE_FONT_HEIGHT_EM,
@@ -104,14 +107,44 @@ export function buildExportArgs(project: VideoProject, opts: ExportOptions): str
     filters.push(`${concatPads.join('')}concat=n=${project.video.length}:v=1:a=1[vcat][acat]`);
   }
 
-  const mix = mixAudioTrack(project, total, inputIndex, opts.resolve);
+  // 叠加轨：轨号小的先叠（在下面），同一条轨按数组顺序
+  let videoOut = 'vcat';
+  for (const [n, clip] of visibleOverlays(project, total).entries()) {
+    const dur = clipDuration(clip);
+    const k = inputIndex++;
+    const shift = `trim=duration=${sec(dur)},setpts=PTS-STARTPTS+${sec(clip.start)}/TB`;
+    if (clip.type === 'video') {
+      inputs.push('-ss', sec(clip.inPoint), '-t', sec(dur), '-i', opts.resolve(clip.src));
+      filters.push(
+        `[${k}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
+          `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},format=yuv420p,${shift}[ov${n}]`,
+      );
+    } else {
+      inputs.push('-loop', '1', '-framerate', String(fps), '-t', sec(dur), '-i', opts.resolve(clip.src));
+      // 先转 rgba 再补边：四周是透明的，图片自带的透明也保留
+      filters.push(
+        `[${k}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba,` +
+          `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1,fps=${fps},${shift}[ov${n}]`,
+      );
+    }
+    const end = Math.min(total, clip.start + dur);
+    filters.push(
+      `[${videoOut}][ov${n}]overlay=eof_action=pass:format=auto:enable='between(t,${sec(clip.start)},${sec(end)})'[vo${n}]`,
+    );
+    videoOut = `vo${n}`;
+  }
+  if (videoOut !== 'vcat') {
+    filters.push(`[${videoOut}]format=yuv420p[vover]`);
+    videoOut = 'vover';
+  }
+
+  const mix = mixAudioTrack(project, total, inputIndex, opts);
   inputs.push(...mix.inputs);
   filters.push(...mix.filters);
   const audioOut = mix.out;
 
-  let videoOut = 'vcat';
   if (opts.assPath && project.subtitles.cues.some((c) => c.start < total)) {
-    filters.push(`[vcat]subtitles=filename=${escapeFilterValue(opts.assPath)}[vsub]`);
+    filters.push(`[${videoOut}]subtitles=filename=${escapeFilterValue(opts.assPath)}[vsub]`);
     videoOut = 'vsub';
   }
 
@@ -145,6 +178,15 @@ export function buildExportArgs(project: VideoProject, opts: ExportOptions): str
     '+faststart',
     opts.outputPath,
   ];
+}
+
+/** 成片里看得到的叠加片段（起点在成片之内），按叠放顺序：轨号小的在下、同轨按数组顺序 */
+function visibleOverlays(project: VideoProject, total: number): OverlayClip[] {
+  return project.overlays
+    .map((clip, i) => ({ clip, i }))
+    .filter(({ clip }) => clip.start < total)
+    .sort((a, b) => a.clip.track - b.clip.track || a.i - b.i)
+    .map(({ clip }) => clip);
 }
 
 /** 第 i 段 → 第 i+1 段的 xfade（偏移 = 下一段在成片里的起点） */
@@ -193,29 +235,55 @@ function clipAudioFilter(
     : `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${sec(dur)}[a${i}]`;
 }
 
+/** 混进主音轨的一路声音：音频轨的一段，或叠加轨视频的原声 */
+interface MixSource {
+  src: string;
+  start: number;
+  inPoint: number;
+  duration: number;
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+}
+
+/** 参与混音的声音：音频轨各段 + 叠加轨上有原声的视频；音量为 0 或起点已在成片之外的不参与 */
+function mixSources(project: VideoProject, total: number, hasAudio: (src: string) => boolean): MixSource[] {
+  const audio = project.audio.map((c) => ({
+    src: c.src,
+    start: c.start,
+    inPoint: c.inPoint,
+    duration: c.outPoint - c.inPoint,
+    volume: c.volume,
+    fadeIn: c.fadeIn,
+    fadeOut: c.fadeOut,
+  }));
+  const overlays = project.overlays.flatMap((c) =>
+    c.type === 'video' && hasAudio(c.src)
+      ? [{ src: c.src, start: c.start, inPoint: c.inPoint, duration: c.outPoint - c.inPoint, volume: c.volume, fadeIn: 0, fadeOut: 0 }]
+      : [],
+  );
+  return [...audio, ...overlays].filter((m) => m.volume > 0 && m.start < total);
+}
+
 /**
- * 音频轨各段（裁剪 → 音量 → 淡入淡出 → 延到 start）与主音轨 [acat] 混音；音量为 0 或起点已在成片之外的段不参与。
- * 输入编号从 firstInput 起；返回新增的输入参数、滤镜与混音后的标签（没有音频轨时就是 acat）。
+ * 各路声音（裁剪 → 音量 → 淡入淡出 → 延到 start）与主音轨 [acat] 混音。
+ * 输入编号从 firstInput 起；返回新增的输入参数、滤镜与混音后的标签（没有可混的就是 acat）。
  */
 function mixAudioTrack(
   project: VideoProject,
   total: number,
   firstInput: number,
-  resolve: (src: string) => string,
+  opts: Pick<ExportOptions, 'resolve' | 'hasAudio'>,
 ): { inputs: string[]; filters: string[]; out: string } {
   const inputs: string[] = [];
   const filters: string[] = [];
   const mixPads: string[] = [];
-  let k = firstInput;
-  project.audio.forEach((clip, j) => {
-    if (clip.volume <= 0 || clip.start >= total) return;
-    const dur = clip.outPoint - clip.inPoint;
-    inputs.push('-ss', sec(clip.inPoint), '-t', sec(dur), '-i', resolve(clip.src));
-    const chain = [`[${k}:a]${AUDIO_FORMAT}`, `volume=${clip.volume}`];
-    k++;
-    if (clip.fadeIn > 0) chain.push(`afade=t=in:st=0:d=${sec(clip.fadeIn)}`);
-    if (clip.fadeOut > 0) chain.push(`afade=t=out:st=${sec(dur - clip.fadeOut)}:d=${sec(clip.fadeOut)}`);
-    const delayMs = Math.round(clip.start * 1000);
+  mixSources(project, total, opts.hasAudio).forEach((m, j) => {
+    inputs.push('-ss', sec(m.inPoint), '-t', sec(m.duration), '-i', opts.resolve(m.src));
+    const chain = [`[${firstInput + j}:a]${AUDIO_FORMAT}`, `volume=${m.volume}`];
+    if (m.fadeIn > 0) chain.push(`afade=t=in:st=0:d=${sec(m.fadeIn)}`);
+    if (m.fadeOut > 0) chain.push(`afade=t=out:st=${sec(m.duration - m.fadeOut)}:d=${sec(m.fadeOut)}`);
+    const delayMs = Math.round(m.start * 1000);
     if (delayMs > 0) chain.push(`adelay=${delayMs}:all=1`);
     filters.push(`${chain.join(',')}[m${j}]`);
     mixPads.push(`[m${j}]`);
@@ -257,7 +325,7 @@ export function buildAudioAnalysisArgs(
   } else {
     filters.push(`${pads.join('')}concat=n=${project.video.length}:v=0:a=1[acat]`);
   }
-  const mix = mixAudioTrack(project, total, inputIndex, opts.resolve);
+  const mix = mixAudioTrack(project, total, inputIndex, opts);
   inputs.push(...mix.inputs);
   filters.push(...mix.filters);
   filters.push(`[${mix.out}]${analysis}[aout]`);

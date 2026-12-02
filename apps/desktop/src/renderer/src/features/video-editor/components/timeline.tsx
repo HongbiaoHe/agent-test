@@ -1,16 +1,18 @@
 /**
- * 时间线：视频 / 音频 / 字幕三行，按「每秒像素」横向排布，可横向滚动与缩放。
+ * 时间线：自上而下是视频叠加轨（轨号大的在上）、视频主轨、音频轨（可多条）、字幕，按「每秒像素」横向排布，可横向滚动与缩放。
+ * - 多轨：音频与叠加片段各带轨道号，一条轨一行；有片段时多留一条空轨（音频在最下、叠加在最上）方便拖进去，
+ *   拖空的轨自动收掉。上下拖片段换轨；主轨片段往上拖变成叠加片段，叠加片段拖回主轨那一行就插回主轨。
  * - 缩放：右上角缩小 / 放大 / 滑块 / 适应宽度，或在时间线上 ⌘ / Ctrl + 滚轮（以指针处为中心）；
  *   默认「适应宽度」模式，工程变长变短时自动跟着铺满。
  * - 点或拖刻度行 / 轨道空白处：拖动播放头（scrub），并取消选中。
- * - 拖片段本体：视频轨换位，音频 / 字幕改起点；拖片段左右边：裁剪（见 lib/timeline-edit.ts）。
+ * - 拖片段本体：视频主轨换位，叠加 / 音频 / 字幕改起点；拖片段左右边：裁剪（见 lib/timeline-edit.ts）。
  *   拖动中吸附到 0、播放头与其他片段的边（按住 Alt 关闭吸附），吸附处画一条辅助线。
  *   拖拽期间只改本地草稿，松手时整体提交一次（一步撤销、一次自动保存）。
  * - 视频轨片段上平铺预览帧（components/filmstrip.tsx），随缩放与裁剪实时重算，一眼找到要定位的画面；
  * - 刻度行底部标出检查问题（规则检查 + 审片），颜色按严重程度，过期的审片标记变淡；点标记跳过去并选中片段。
  */
-import { layoutVideoTrack, projectDuration, type VideoProject } from '@agent-test/video-schema';
-import { Blend, Captions, Film, Image as ImageIcon, Maximize2, Music, Plus, ZoomIn, ZoomOut } from 'lucide-react';
+import { clipDuration, layoutVideoTrack, MAX_TRACKS, projectDuration, trackCount, type VideoProject } from '@agent-test/video-schema';
+import { Blend, Captions, Film, Image as ImageIcon, Layers, Maximize2, Music, Plus, ZoomIn, ZoomOut } from 'lucide-react';
 import { type PointerEvent as ReactPointerEvent, type ReactNode, type UIEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
@@ -39,6 +41,14 @@ import {
 
 /** 视频行（h-12 = 48px）里片段块去掉上下 1px 边框后的高度：预览帧按这个高铺 */
 const VIDEO_ROW_INNER_HEIGHT = 46;
+/** 行与行之间的间隔（gap-1） */
+const ROW_GAP_PX = 4;
+/** 相邻两行的行距：视频行（主轨、叠加轨，h-12）与普通行（音频、字幕，h-8）；上下拖过半行算换一轨 */
+const VIDEO_ROW_PITCH = 48 + ROW_GAP_PX;
+const AUDIO_ROW_PITCH = 32 + ROW_GAP_PX;
+
+/** 要画几条轨：用到的轨 + 一条空轨（一条都没用到时：音频留一条空行，叠加轨不占地方） */
+const rowsFor = (used: number, whenEmpty: number) => (used === 0 ? whenEmpty : Math.min(MAX_TRACKS, used + 1));
 
 /** 按下后移动超过这么多像素才算拖拽（否则只是点选） */
 const DRAG_THRESHOLD_PX = 3;
@@ -46,7 +56,11 @@ const DRAG_THRESHOLD_PX = 3;
 const TAIL_PX = 120;
 
 function timelineSpan(project: VideoProject, duration: number): number {
-  const audioEnd = Math.max(0, ...project.audio.map((a) => a.start + audioSpan(a)));
+  const audioEnd = Math.max(
+    0,
+    ...project.audio.map((a) => a.start + audioSpan(a)),
+    ...project.overlays.map((o) => o.start + clipDuration(o)),
+  );
   const cueEnd = Math.max(0, ...project.subtitles.cues.map((c) => c.end));
   return Math.max(duration, audioEnd, cueEnd, 1);
 }
@@ -201,16 +215,23 @@ export function Timeline({
     const frozenPps = pps;
     const targets = snapTargets(base, { kind, id }, clock.time());
     const originX = e.clientX;
+    const originY = e.clientY;
+    // 上下拖换轨：按这段片段所在行的行距，拖过半行算一轨（字幕只有一行，不换）
+    const pitch = kind === 'audio' ? AUDIO_ROW_PITCH : kind === 'cue' ? Infinity : VIDEO_ROW_PITCH;
     let moved = false;
     let last: VideoProject = base;
+    let landed: { kind: ClipKind; id: string } = { kind, id };
 
     const move = (ev: PointerEvent) => {
       const dx = ev.clientX - originX;
-      if (!moved && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
+      const dy = ev.clientY - originY;
+      if (!moved && Math.abs(dx) < DRAG_THRESHOLD_PX && Math.abs(dy) < DRAG_THRESHOLD_PX) return;
       moved = true;
-      const r = applyDrag(base, { kind, id, mode }, dx / frozenPps, ev.altKey ? null : { targets, threshold: SNAP_PX / frozenPps });
+      const rows = mode === 'move' ? Math.round(dy / pitch) : 0;
+      const r = applyDrag(base, { kind, id, mode }, dx / frozenPps, ev.altKey ? null : { targets, threshold: SNAP_PX / frozenPps }, rows);
       last = r.project;
-      setDraft({ project: r.project, snappedTo: r.snappedTo, pps: frozenPps, kind, id });
+      landed = r.selection;
+      setDraft({ project: r.project, snappedTo: r.snappedTo, pps: frozenPps, kind: r.selection.kind, id: r.selection.id });
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -218,12 +239,17 @@ export function Timeline({
       window.removeEventListener('pointercancel', up);
       window.removeEventListener('keydown', esc);
       setDraft(null);
-      if (moved && last !== base) onCommit(last);
+      if (moved && last !== base) {
+        onCommit(last);
+        // 主轨 ↔ 叠加轨互转后，选中项跟着换成新的那种
+        if (landed.kind !== kind) onSelect(landed);
+      }
     };
     // Esc：放弃这次拖拽
     const esc = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape') return;
       last = base;
+      landed = { kind, id };
       up();
     };
     window.addEventListener('pointermove', move);
@@ -234,6 +260,9 @@ export function Timeline({
 
   const isSelected = (kind: ClipKind, id: string) => selection?.kind === kind && selection.id === id;
   const isDragging = (kind: ClipKind, id: string) => draft?.kind === kind && draft.id === id;
+  // 轨道行：叠加轨自上而下轨号从大到小（最上面是空轨），音频轨自上而下轨号从小到大（最下面是空轨）
+  const overlayRows = Array.from({ length: rowsFor(trackCount(shown.overlays), 0) }, (_, i) => i).reverse();
+  const audioRows = Array.from({ length: rowsFor(trackCount(shown.audio), 1) }, (_, i) => i);
   const clipProps = (kind: ClipKind, id: string) => ({
     selected: isSelected(kind, id),
     dragging: isDragging(kind, id),
@@ -290,12 +319,21 @@ export function Timeline({
         </Button>
       </div>
       <div className="flex select-none">
-        {/* 行标题 */}
-        <div className="flex w-20 shrink-0 flex-col pt-5 text-xs text-muted-foreground">
-          <RowLabel icon={<Film />} className="h-14">
+        {/* 行标题：与右边的行一一对应（同样的行高与间隔） */}
+        <div className="flex w-20 shrink-0 flex-col gap-1 pt-6 text-xs text-muted-foreground">
+          {overlayRows.map((track) => (
+            <RowLabel key={`overlay-${track}`} icon={<Layers />} className="h-12">
+              {t('video.timeline.overlayTrack', { n: track + 1 })}
+            </RowLabel>
+          ))}
+          <RowLabel icon={<Film />} className="h-12">
             {t('video.timeline.video')}
           </RowLabel>
-          <RowLabel icon={<Music />}>{t('video.timeline.audio')}</RowLabel>
+          {audioRows.map((track) => (
+            <RowLabel key={`audio-${track}`} icon={<Music />}>
+              {audioRows.length > 1 ? t('video.timeline.audioTrack', { n: track + 1 }) : t('video.timeline.audio')}
+            </RowLabel>
+          ))}
           <RowLabel icon={<Captions />}>{t('video.timeline.subtitles')}</RowLabel>
         </div>
         <div
@@ -309,7 +347,7 @@ export function Timeline({
           data-testid="video-timeline-scroll"
         >
           <div
-            className="relative cursor-pointer"
+            className="relative flex cursor-pointer flex-col gap-1"
             style={{ width: contentWidth }}
             onPointerDown={startScrub}
             data-testid="video-timeline-content"
@@ -350,7 +388,41 @@ export function Timeline({
             </div>
             {/* 成片之外（导出会截掉）的区域淡一些 */}
             <div className="pointer-events-none absolute inset-y-0 right-0 bg-muted/60" style={{ left: px(shownDuration) }} />
-            <Row className="h-12">
+            {overlayRows.map((track) => (
+              <Row key={`overlay-${track}`} className="h-12" kind="overlay" track={track}>
+                {shown.overlays
+                  .filter((clip) => clip.track === track)
+                  .map((clip) => {
+                    const width = px(clipDuration(clip));
+                    return (
+                      <ClipBlock
+                        key={clip.id}
+                        left={px(clip.start)}
+                        width={width}
+                        className={
+                          clip.type === 'video' ? 'border-primary/40 bg-primary/20' : 'border-dashed border-primary/40 bg-primary/10'
+                        }
+                        label={clip.src.split('/').pop() ?? clip.src}
+                        icon={clip.type === 'video' ? <Film /> : <ImageIcon />}
+                        background={
+                          <Filmstrip
+                            conversationId={conversationId}
+                            origin={origin}
+                            clip={clip}
+                            blockLeft={px(clip.start)}
+                            blockWidth={width}
+                            height={VIDEO_ROW_INNER_HEIGHT}
+                            pps={pps}
+                            view={{ left: scrollLeft, width: viewportSize.width }}
+                          />
+                        }
+                        {...clipProps('overlay', clip.id)}
+                      />
+                    );
+                  })}
+              </Row>
+            ))}
+            <Row className="h-12" kind="video" track={0}>
               {layoutVideoTrack(shown).map(({ clip, start, end }) => (
                 <ClipBlock
                   key={clip.id}
@@ -411,20 +483,24 @@ export function Timeline({
                 );
               })}
             </Row>
-            <Row>
-              {shown.audio.map((clip) => (
-                <ClipBlock
-                  key={clip.id}
-                  left={px(clip.start)}
-                  width={px(audioSpan(clip))}
-                  className="border-success/40 bg-success/20"
-                  label={clip.src.split('/').pop() ?? clip.src}
-                  icon={<Music />}
-                  {...clipProps('audio', clip.id)}
-                />
-              ))}
-            </Row>
-            <Row>
+            {audioRows.map((track) => (
+              <Row key={`audio-${track}`} kind="audio" track={track}>
+                {shown.audio
+                  .filter((clip) => clip.track === track)
+                  .map((clip) => (
+                    <ClipBlock
+                      key={clip.id}
+                      left={px(clip.start)}
+                      width={px(audioSpan(clip))}
+                      className="border-success/40 bg-success/20"
+                      label={clip.src.split('/').pop() ?? clip.src}
+                      icon={<Music />}
+                      {...clipProps('audio', clip.id)}
+                    />
+                  ))}
+              </Row>
+            ))}
+            <Row kind="subtitles" track={0}>
               {shown.subtitles.cues.map((cue) => (
                 <ClipBlock
                   key={cue.id}
@@ -453,15 +529,30 @@ export function Timeline({
 
 function RowLabel({ icon, children, className }: { icon: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <div className={cn('flex h-10 items-center gap-1.5 [&_svg]:size-3.5 [&_svg]:shrink-0', className)}>
+    <div className={cn('flex h-8 items-center gap-1.5 [&_svg]:size-3.5 [&_svg]:shrink-0', className)}>
       {icon}
       <span className="truncate">{children}</span>
     </div>
   );
 }
 
-function Row({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('relative my-1 h-8 rounded-md bg-muted/50', className)}>{children}</div>;
+/** 一条轨：kind / track 写在 data 属性上（e2e 按它找「第几条音频轨」） */
+function Row({
+  children,
+  className,
+  kind,
+  track,
+}: {
+  children: ReactNode;
+  className?: string;
+  kind: 'overlay' | 'video' | 'audio' | 'subtitles';
+  track: number;
+}) {
+  return (
+    <div className={cn('relative h-8 rounded-md bg-muted/50', className)} data-track-kind={kind} data-track={track}>
+      {children}
+    </div>
+  );
 }
 
 function ClipBlock({

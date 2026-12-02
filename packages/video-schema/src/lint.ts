@@ -35,9 +35,11 @@ export type LintCode =
   | 'low_resolution'
   | 'clip_too_short'
   | 'audio_out_of_range'
+  | 'overlay_out_of_range'
   | 'transition_clamped';
 
-export type LintTargetKind = 'video' | 'audio' | 'subtitle';
+/** video = 主轨片段；overlay = 叠加轨片段 */
+export type LintTargetKind = 'video' | 'overlay' | 'audio' | 'subtitle';
 
 export interface LintIssue {
   code: LintCode;
@@ -128,6 +130,21 @@ export function lintProject(project: VideoProject, opts: LintOptions = {}): Lint
     }
   }
 
+  // ── 叠加轨 ──
+  for (const clip of project.overlays) {
+    const end = clip.start + clipDuration(clip);
+    if (end > total + EPS) {
+      issues.push({
+        code: 'overlay_out_of_range',
+        target: { kind: 'overlay', id: clip.id },
+        start: clip.start,
+        end,
+        value: round2(end - Math.max(total, clip.start)),
+        limit: round2(total),
+      });
+    }
+  }
+
   // ── 音频轨 ──
   for (const clip of project.audio) {
     const end = clip.start + (clip.outPoint - clip.inPoint);
@@ -187,7 +204,8 @@ const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 /** 给 agent 看的中文说明 */
 export function describeLintIssue(issue: LintIssue): string {
-  const where = `${issue.target.kind === 'video' ? '视频片段' : issue.target.kind === 'audio' ? '音频片段' : '字幕'} ${issue.target.id}`;
+  const WHERE: Record<LintTargetKind, string> = { video: '视频片段', overlay: '叠加片段', audio: '音频片段', subtitle: '字幕' };
+  const where = `${WHERE[issue.target.kind]} ${issue.target.id}`;
   switch (issue.code) {
     case 'clip_too_short':
       return `${where} 只有 ${issue.value}s，短于 ${issue.limit}s，看起来像闪了一下`;
@@ -196,6 +214,7 @@ export function describeLintIssue(issue: LintIssue): string {
     case 'low_resolution':
       return `${where} 的短边只有画布的 ${pct(issue.value)}（低于 ${pct(issue.limit)}），放大后会糊`;
     case 'audio_out_of_range':
+    case 'overlay_out_of_range':
       return `${where} 超出成片（${issue.limit}s）${issue.value}s，超出部分导出时被截掉`;
     case 'subtitle_out_of_range':
       return `${where} 超出成片（${issue.limit}s）${issue.value}s，超出部分导出时被截掉`;

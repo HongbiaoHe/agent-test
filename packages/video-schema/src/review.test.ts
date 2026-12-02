@@ -18,7 +18,8 @@ function sample(): VideoProject {
       { id: 'v1', type: 'video', src: 'a.mp4', sourceDuration: 5, inPoint: 0, outPoint: 4, volume: 1, width: 1080, height: 1920 },
       { id: 'i1', type: 'image', src: 'logo.png', duration: 2, width: 1080, height: 1920 },
     ],
-    audio: [{ id: 'a1', src: 'vo.mp3', role: 'voice', sourceDuration: 3, start: 1, inPoint: 0, outPoint: 3, volume: 1, fadeIn: 0, fadeOut: 0 }],
+    overlays: [],
+    audio: [{ id: 'a1', src: 'vo.mp3', role: 'voice', track: 0, sourceDuration: 3, start: 1, inPoint: 0, outPoint: 3, volume: 1, fadeIn: 0, fadeOut: 0 }],
     subtitles: { style: 'bottom-outline', cues: [{ id: 's1', start: 4.5, end: 5.5, text: '片尾' }] },
   };
 }

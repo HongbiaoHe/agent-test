@@ -4,8 +4,10 @@
  */
 import {
   type AudioClip,
+  clipDuration,
   type LaidOutClip,
   layoutVideoTrack,
+  type OverlayClip,
   type SubtitleCue,
   type Transition,
   type VideoProject,
@@ -63,6 +65,27 @@ export function videoLayersAt(project: Pick<VideoProject, 'video'>, t: number): 
   };
 }
 
+export interface OverlayFrame {
+  clip: OverlayClip;
+  /** 素材内时间（秒）：视频 = inPoint + (t - start)；图片 = 片段内已显示的秒数 */
+  sourceTime: number;
+}
+
+/**
+ * t 时刻要显示的叠加片段（区间 [start, start + 时长)），按叠放顺序：轨号小的在下、同一条轨按工程里的顺序。
+ * 成片末尾之后不显示（导出也截掉了）。
+ */
+export function overlayFramesAt(project: Pick<VideoProject, 'video' | 'overlays'>, t: number): OverlayFrame[] {
+  const laid = layoutVideoTrack(project);
+  const total = laid.length ? laid[laid.length - 1].end : 0;
+  if (t < 0 || t >= total) return [];
+  return project.overlays
+    .map((clip, i) => ({ clip, i, local: t - clip.start }))
+    .filter(({ clip, local }) => local >= 0 && local < clipDuration(clip))
+    .sort((a, b) => a.clip.track - b.clip.track || a.i - b.i)
+    .map(({ clip, local }) => ({ clip, sourceTime: clip.type === 'video' ? clip.inPoint + local : local }));
+}
+
 /** 一段音频在成片里占的时长 */
 export function audioSpan(clip: Pick<AudioClip, 'inPoint' | 'outPoint'>): number {
   return clip.outPoint - clip.inPoint;
@@ -87,7 +110,7 @@ export interface AudioVoice {
   gain: number;
 }
 
-/** t 时刻正在发声的音频（区间 [start, start + 时长)），按工程里的顺序 */
+/** t 时刻正在发声的音频轨片段（区间 [start, start + 时长)），按工程里的顺序；叠加视频的原声由它的 <video> 自己出 */
 export function audioVoicesAt(project: Pick<VideoProject, 'audio'>, t: number): AudioVoice[] {
   const out: AudioVoice[] = [];
   for (const clip of project.audio) {

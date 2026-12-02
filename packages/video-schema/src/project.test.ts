@@ -19,6 +19,7 @@ function sample(): VideoProject {
       { id: 'i1', type: 'image', src: 'media/logo.png', duration: 2, width: 512, height: 512 },
       { id: 'v2', type: 'video', src: 'media/b/2.mp4', sourceDuration: 5, inPoint: 0, outPoint: 5, volume: 0, width: 1920, height: 1080 },
     ],
+    overlays: [],
     audio: [
       { id: 'a1', src: 'media/bgm.mp3', sourceDuration: 60, start: 0, inPoint: 10, outPoint: 22, volume: 0.6, fadeIn: 1, fadeOut: 2 },
     ],

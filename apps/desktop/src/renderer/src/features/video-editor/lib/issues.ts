@@ -44,6 +44,7 @@ export type EditorIssue = RuleEntry | ReviewEntry;
 export function selectionOf(project: VideoProject, target: ReviewTarget | null | undefined): Selection {
   if (!target) return null;
   if (target.kind === 'video') return project.video.some((c) => c.id === target.id) ? { kind: 'video', id: target.id } : null;
+  if (target.kind === 'overlay') return project.overlays.some((c) => c.id === target.id) ? { kind: 'overlay', id: target.id } : null;
   if (target.kind === 'audio') return project.audio.some((c) => c.id === target.id) ? { kind: 'audio', id: target.id } : null;
   return project.subtitles.cues.some((c) => c.id === target.id) ? { kind: 'cue', id: target.id } : null;
 }
@@ -81,9 +82,10 @@ export function reviewIssues(project: VideoProject, review: ReviewFile | null): 
     suggestion: f.suggestion,
     start: f.start,
     end: f.end,
-    // 优先选中视频片段（最常要改的），其次字幕、音频
+    // 优先选中视频片段（最常要改的），其次叠加片段、字幕、音频
     target:
       selectionOf(project, f.targets.find((t) => t.kind === 'video')) ??
+      selectionOf(project, f.targets.find((t) => t.kind === 'overlay')) ??
       selectionOf(project, f.targets.find((t) => t.kind === 'subtitle')) ??
       selectionOf(project, f.targets.find((t) => t.kind === 'audio')),
     tone: SEVERITY_TONE[f.severity],

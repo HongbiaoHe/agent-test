@@ -1,11 +1,27 @@
 /**
- * 时间线上的直接编辑（纯函数，单测见 timeline-edit.test.ts）：拖拽移动 / 换位、拖边裁剪、吸附、
+ * 时间线上的直接编辑（纯函数，单测见 timeline-edit.test.ts）：拖拽移动 / 换位 / 换轨、拖边裁剪、吸附、
  * 在播放头处分割、复制，以及缩放（每秒像素）与刻度间隔。
+ *
+ * 多轨：音频与叠加片段可以上下拖到别的轨（落点被占就落到最近的空轨，别的片段不动）；主轨片段往上拖变成叠加片段，
+ * 叠加片段拖到主轨那一行就插回主轨。
  *
  * 拖拽按「按下那一刻的工程快照 + 累计位移」整体重算（不是逐帧累加），中途吸附 / 夹边不会累积误差；
  * 结果都经 lib/edit.ts 的夹值函数，保证落盘的工程总能通过 parseProject。
  */
-import { type AudioClip, layoutVideoTrack, type SubtitleCue, type TrackClip, type VideoProject } from '@agent-test/video-schema';
+import {
+  assignTracks,
+  type AudioClip,
+  audioTrackSpan,
+  clipDuration,
+  layoutVideoTrack,
+  MAX_TRACKS,
+  type OverlayClip,
+  overlayTrackSpan,
+  type SubtitleCue,
+  type TrackClip,
+  type TrackSpan,
+  type VideoProject,
+} from '@agent-test/video-schema';
 import {
   clampImageDuration,
   MIN_SPAN,
@@ -17,6 +33,7 @@ import {
   trimVideoClip,
   updateAudioClip,
   updateCue,
+  updateOverlayClip,
   updateTrackClip,
 } from './edit';
 import { audioSpan } from './timeline';
@@ -68,6 +85,10 @@ export function spanOf(project: VideoProject, kind: ClipKind, id: string): ClipS
     const l = layoutVideoTrack(project).find((x) => x.clip.id === id);
     return l ? { start: l.start, end: l.end } : null;
   }
+  if (kind === 'overlay') {
+    const o = project.overlays.find((c) => c.id === id);
+    return o ? { start: o.start, end: o.start + clipDuration(o) } : null;
+  }
   if (kind === 'audio') {
     const a = project.audio.find((c) => c.id === id);
     return a ? { start: a.start, end: a.start + audioSpan(a) } : null;
@@ -76,7 +97,7 @@ export function spanOf(project: VideoProject, kind: ClipKind, id: string): ClipS
   return c ? { start: c.start, end: c.end } : null;
 }
 
-/** 吸附目标：0、播放头、三条轨上其他片段的边（不含正在拖的那段自己），去重排序 */
+/** 吸附目标：0、播放头、各条轨上其他片段的边（不含正在拖的那段自己），去重排序 */
 export function snapTargets(project: VideoProject, exclude: { kind: ClipKind; id: string }, playhead: number): number[] {
   const out = new Set<number>([0, round3(playhead)]);
   const add = (kind: ClipKind, id: string, s: ClipSpan) => {
@@ -85,6 +106,7 @@ export function snapTargets(project: VideoProject, exclude: { kind: ClipKind; id
     out.add(round3(s.end));
   };
   for (const l of layoutVideoTrack(project)) add('video', l.clip.id, l);
+  for (const o of project.overlays) add('overlay', o.id, { start: o.start, end: o.start + clipDuration(o) });
   for (const a of project.audio) add('audio', a.id, { start: a.start, end: a.start + audioSpan(a) });
   for (const c of project.subtitles.cues) add('cue', c.id, c);
   return [...out].sort((a, b) => a - b);
@@ -138,12 +160,30 @@ export interface DragResult {
   project: VideoProject;
   /** 吸附到的时间点（画辅助线用），没吸附为 null */
   snappedTo: number | null;
+  /** 拖完后这段片段的选中项：主轨 ↔ 叠加轨互转时 kind 会变 */
+  selection: { kind: ClipKind; id: string };
 }
 
 /**
- * 按下时的工程 base + 累计位移 delta（秒）→ 拖拽后的工程。
- * - 视频轨 move：换位（不吸附）；start / end：裁入点 / 出点（图片改时长），后面的片段顺延（磁吸主轨）；
- * - 音频 move：改起点；start：起点与入点一起右移（右边界不动）；end：改出点；
+ * 给被拖的那段定轨：别的片段先按原样占位，被拖的最后放——落点被占就落到最近的空轨，别的片段不动。
+ */
+function settleTracks<T extends { id: string; track: number }>(clips: readonly T[], span: (c: T) => TrackSpan, id: string): T[] {
+  const dragged = clips.findIndex((c) => c.id === id);
+  const order = clips.map((_, i) => i).filter((i) => i !== dragged);
+  if (dragged >= 0) order.push(dragged);
+  const tracks = assignTracks(clips.map(span), order);
+  return clips.map((c, i) => (c.track === tracks[i] ? c : { ...c, track: tracks[i] }));
+}
+
+const clampTrack = (track: number) => Math.min(MAX_TRACKS - 1, Math.max(0, track));
+
+/**
+ * 按下时的工程 base + 累计位移 delta（秒）+ 竖直方向移过的行数 rows（向下为正）→ 拖拽后的工程。
+ * - 视频主轨 move：换位（不吸附）；往上拖出主轨（rows < 0）变成叠加片段（主轨只剩这一段时不转）；
+ *   start / end：裁入点 / 出点（图片改时长），后面的片段顺延（磁吸主轨）；
+ * - 叠加片段 move：改起点、换轨（往上轨号变大）；拖到主轨那一行就按中心位置插回主轨；
+ *   start：起点与入点一起移（右边界不动；图片改起点与时长）；end：改出点（图片改时长）；
+ * - 音频 move：改起点、换轨（往下轨号变大）；start：起点与入点一起右移（右边界不动）；end：改出点；
  * - 字幕 move：整体平移（时长不变）；start / end：改开始 / 结束。
  * snap 给了就吸附（targets 由 snapTargets 算，threshold 为秒）。
  */
@@ -152,29 +192,78 @@ export function applyDrag(
   drag: DragTarget,
   rawDelta: number,
   snap: { targets: readonly number[]; threshold: number } | null,
+  rows = 0,
 ): DragResult {
+  const selection = { kind: drag.kind, id: drag.id };
   const span = spanOf(base, drag.kind, drag.id);
-  if (!span) return { project: base, snappedTo: null };
+  if (!span) return { project: base, snappedTo: null, selection };
 
   if (drag.kind === 'video') {
     if (drag.mode === 'move') {
-      return { project: reorderTrackClip(base, drag.id, reorderIndexAt(base, drag.id, rawDelta)), snappedTo: null };
+      const clip = base.video.find((c) => c.id === drag.id);
+      if (clip && rows < 0 && base.video.length > 1) {
+        const s = snap ? snapDelta([span.start + rawDelta, span.end + rawDelta], rawDelta, snap.targets, snap.threshold) : { delta: rawDelta, snappedTo: null };
+        const overlay: OverlayClip = {
+          ...withoutTransition(clip),
+          start: round3(Math.max(0, span.start + s.delta)),
+          track: clampTrack(-rows - 1),
+        };
+        return {
+          project: {
+            ...base,
+            video: base.video.filter((c) => c.id !== drag.id),
+            overlays: settleTracks([...base.overlays, overlay], overlayTrackSpan, drag.id),
+          },
+          snappedTo: s.snappedTo,
+          selection: { kind: 'overlay', id: drag.id },
+        };
+      }
+      return { project: reorderTrackClip(base, drag.id, reorderIndexAt(base, drag.id, rawDelta)), snappedTo: null, selection };
     }
     // 磁吸主轨上拖左边：片段起点不动、内容变短，没有可对齐的边；拖右边：右边界 = end + delta
     const s = drag.mode === 'end' && snap ? snapDelta([span.end + rawDelta], rawDelta, snap.targets, snap.threshold) : { delta: rawDelta, snappedTo: null };
     const d = s.delta;
     const project = updateTrackClip(base, drag.id, (c) => trimTrackClip(c, drag.mode, d));
-    return { project, snappedTo: s.snappedTo };
+    return { project, snappedTo: s.snappedTo, selection };
   }
 
   const edges = drag.mode === 'move' ? [span.start + rawDelta, span.end + rawDelta] : drag.mode === 'start' ? [span.start + rawDelta] : [span.end + rawDelta];
   const s = snap ? snapDelta(edges, rawDelta, snap.targets, snap.threshold) : { delta: rawDelta, snappedTo: null };
   const d = s.delta;
 
-  if (drag.kind === 'audio') {
-    return { project: updateAudioClip(base, drag.id, (c) => dragAudio(c, drag.mode, d)), snappedTo: s.snappedTo };
+  if (drag.kind === 'overlay') {
+    const clip = base.overlays.find((c) => c.id === drag.id);
+    if (!clip) return { project: base, snappedTo: null, selection };
+    // 拖到主轨那一行：按中心位置插回主轨（去掉起点与轨道号）
+    if (drag.mode === 'move' && clip.track - rows < 0) {
+      const center = (span.start + span.end) / 2 + d;
+      const index = layoutVideoTrack(base).filter((l) => (l.start + l.end) / 2 < center).length;
+      const { start: _start, track: _track, ...main } = clip;
+      return {
+        project: {
+          ...base,
+          // 它原来那条轨可能空了：收掉
+          overlays: settleTracks(base.overlays.filter((c) => c.id !== drag.id), overlayTrackSpan, drag.id),
+          video: [...base.video.slice(0, index), main, ...base.video.slice(index)],
+        },
+        snappedTo: null,
+        selection: { kind: 'video', id: drag.id },
+      };
+    }
+    const moved = updateOverlayClip(base, drag.id, (c) =>
+      drag.mode === 'move' ? { ...c, start: round3(Math.max(0, c.start + d)), track: clampTrack(c.track - rows) } : trimOverlay(c, drag.mode, d),
+    );
+    return { project: { ...moved, overlays: settleTracks(moved.overlays, overlayTrackSpan, drag.id) }, snappedTo: s.snappedTo, selection };
   }
-  return { project: updateCue(base, drag.id, (c) => dragCue(c, drag.mode, d)), snappedTo: s.snappedTo };
+
+  if (drag.kind === 'audio') {
+    const moved = updateAudioClip(base, drag.id, (c) => {
+      const next = dragAudio(c, drag.mode, d);
+      return drag.mode === 'move' ? { ...next, track: clampTrack(c.track + rows) } : next;
+    });
+    return { project: { ...moved, audio: settleTracks(moved.audio, audioTrackSpan, drag.id) }, snappedTo: s.snappedTo, selection };
+  }
+  return { project: updateCue(base, drag.id, (c) => dragCue(c, drag.mode, d)), snappedTo: s.snappedTo, selection };
 }
 
 function trimTrackClip(c: TrackClip, mode: DragMode, d: number): TrackClip {
@@ -186,6 +275,21 @@ function trimTrackClip(c: TrackClip, mode: DragMode, d: number): TrackClip {
   return mode === 'start'
     ? trimVideoClip(c, { inPoint: Math.min(c.inPoint + d, c.outPoint - min) })
     : trimVideoClip(c, { outPoint: Math.max(c.outPoint + d, c.inPoint + min) });
+}
+
+/** 叠加片段拖边：右边改出点（图片改时长）；左边起点跟着移、右边界不动 */
+function trimOverlay(c: OverlayClip, mode: Exclude<DragMode, 'move'>, d: number): OverlayClip {
+  if (c.type === 'image') {
+    if (mode === 'end') return { ...c, duration: clampImageDuration(c.duration + d) };
+    // 左边：起点 ≥ 0、至少留 MIN_SPAN
+    const dd = Math.min(c.duration - MIN_SPAN, Math.max(-c.start, d));
+    return { ...c, start: round3(c.start + dd), duration: clampImageDuration(c.duration - dd) };
+  }
+  const min = Math.min(MIN_SPAN, c.sourceDuration);
+  if (mode === 'end') return trimVideoClip(c, { outPoint: Math.max(c.outPoint + d, c.inPoint + min) });
+  // 左边：起点和入点同步移动（素材在时间轴上的位置不变），受 入点 ≥ 0、起点 ≥ 0、至少留 MIN_SPAN 约束
+  const dd = Math.min(c.outPoint - c.inPoint - min, Math.max(Math.max(-c.inPoint, -c.start), d));
+  return { ...trimVideoClip(c, { inPoint: c.inPoint + dd }), start: round3(c.start + dd) };
 }
 
 function dragAudio(c: AudioClip, mode: DragMode, d: number): AudioClip {
@@ -246,6 +350,25 @@ export function splitSelectionAt(
     return { project: { ...project, video }, selection: { kind: 'video', id } };
   }
 
+  if (sel.kind === 'overlay') {
+    const i = project.overlays.findIndex((c) => c.id === sel.id);
+    const c = project.overlays[i];
+    const id = makeId('overlay');
+    const tailStart = round3(c.start + local);
+    let head: OverlayClip;
+    let tail: OverlayClip;
+    if (c.type === 'image') {
+      head = { ...c, duration: round3(local) };
+      tail = { ...c, id, start: tailStart, duration: round3(c.duration - local) };
+    } else {
+      const cut = round3(c.inPoint + local);
+      head = { ...c, outPoint: cut };
+      tail = { ...c, id, start: tailStart, inPoint: cut };
+    }
+    const overlays = [...project.overlays.slice(0, i), head, tail, ...project.overlays.slice(i + 1)];
+    return { project: { ...project, overlays }, selection: { kind: 'overlay', id } };
+  }
+
   if (sel.kind === 'audio') {
     const i = project.audio.findIndex((c) => c.id === sel.id);
     const c = project.audio[i];
@@ -268,7 +391,8 @@ export function splitSelectionAt(
 }
 
 /**
- * 复制选中片段：视频轨插在原片段之后（后面的顺延）；音频 / 字幕放在原片段结束处。返回新工程与副本的选中项。
+ * 复制选中片段：视频主轨插在原片段之后（后面的顺延）；叠加片段 / 音频 / 字幕放在原片段结束处
+ *（那里被占的话，编辑后的分轨会把副本挪到空着的轨）。返回新工程与副本的选中项。
  */
 export function duplicateSelection(
   project: VideoProject,
@@ -282,6 +406,15 @@ export function duplicateSelection(
     const id = makeId('clip');
     const video = [...project.video.slice(0, i + 1), { ...project.video[i], id }, ...project.video.slice(i + 1)];
     return { project: { ...project, video }, selection: { kind: 'video', id } };
+  }
+  if (sel.kind === 'overlay') {
+    const i = project.overlays.findIndex((c) => c.id === sel.id);
+    if (i < 0) return null;
+    const c = project.overlays[i];
+    const id = makeId('overlay');
+    const copy: OverlayClip = { ...c, id, start: round3(c.start + clipDuration(c)) };
+    const overlays = [...project.overlays.slice(0, i + 1), copy, ...project.overlays.slice(i + 1)];
+    return { project: { ...project, overlays }, selection: { kind: 'overlay', id } };
   }
   if (sel.kind === 'audio') {
     const i = project.audio.findIndex((c) => c.id === sel.id);

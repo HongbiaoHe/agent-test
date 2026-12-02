@@ -20,8 +20,9 @@ function clean(): VideoProject {
       { id: 'v1', type: 'video', src: 'a.mp4', sourceDuration: 5, inPoint: 0, outPoint: 5, volume: 1, width: 1080, height: 1920 },
       { id: 'v2', type: 'video', src: 'b.mp4', sourceDuration: 5, inPoint: 0, outPoint: 5, volume: 1, width: 1080, height: 1920 },
     ],
+    overlays: [],
     audio: [
-      { id: 'a1', src: 'bgm.mp3', role: 'music', sourceDuration: 30, start: 0, inPoint: 0, outPoint: 10, volume: 0.5, fadeIn: 0, fadeOut: 0 },
+      { id: 'a1', src: 'bgm.mp3', role: 'music', track: 0, sourceDuration: 30, start: 0, inPoint: 0, outPoint: 10, volume: 0.5, fadeIn: 0, fadeOut: 0 },
     ],
     subtitles: { style: 'bottom-outline', cues: [{ id: 's1', start: 0, end: 2, text: '你好世界' }] },
   };
