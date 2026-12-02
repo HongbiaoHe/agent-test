@@ -1,6 +1,7 @@
 /**
  * 视频剪辑器端到端（素材用打包的 ffmpeg 现场生成：testsrc 画面 + sine 音频）：
- * 1. 真实模型：agent 调 create_video_project → 对话里的工程卡片 →「打开剪辑器」（在对话右侧侧栏）→ 三轨片段齐全，工程文件可解析；
+ * 1. 真实模型：agent 调 create_video_project → 对话里的工程卡片 → 倒计时 5 秒自动在对话右侧侧栏打开剪辑器（可取消）→
+ *    三轨片段齐全，工程文件可解析；
  * 2. 工作区面板打开工程 → 改出点 / 原声音量 / 加字幕改文本 / 字幕样式 / 背景音乐淡入 → 自动保存落盘 → ⌘Z 撤销一步再落盘；
  * 3. 预览：播放 1 秒后暂停时间前进；<video>/<audio> 经 spark-preview:// 真正载入（含 Range 206）；字幕按时间显示；
  * 4. 导入本机音频为背景音乐：出现在音频轨，文件复制进 media/imports/；
@@ -23,7 +24,7 @@ import { dirname, join } from 'node:path';
 import { parseProject, projectFingerprint, type ReviewFile, type VideoProject } from '@agent-test/video-schema';
 import { type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test';
 import { z } from 'zod';
-import { apiKey, launch, newChat, saveGoogleKey, screens, sendAndWait, stubOpenDialog, tempDirs } from './helpers';
+import { apiKey, launch, newChat, saveGoogleKey, screens, sendAndWait, stubOpenDialog, tempDirs, waitTurn } from './helpers';
 
 const req = createRequire(__filename);
 const FFMPEG = z.string().parse(req('ffmpeg-static'));
@@ -338,7 +339,7 @@ function textBands(px: Buffer, w: number, h: number): TextBand[] {
 
 // ---------- 用例 ----------
 
-test('真实模型：create_video_project → 工程卡片 → 打开剪辑器，三轨齐全、工程文件可解析', async () => {
+test('真实模型：create_video_project → 工程卡片 → 倒计时自动打开剪辑器（可取消），三轨齐全、工程文件可解析', async () => {
   test.skip(!apiKey, '需要 SPARK_E2E_GOOGLE_API_KEY');
   const dirs = tempDirs('video-tool');
   mkdirSync(dirs.workspace, { recursive: true });
@@ -371,9 +372,9 @@ test('真实模型：create_video_project → 工程卡片 → 打开剪辑器�
   expect(project.audio.map((c) => c.src)).toEqual(['media/music.m4a']);
   expect(project.subtitles.cues.map((c) => c.text)).toEqual(['第一句', '第二句']);
 
-  // 在对话右侧的侧栏里打开（不跳走）：对话还在旁边
-  await card.getByRole('button', { name: '打开剪辑器' }).click();
-  await expect(editor(page)).toBeVisible();
+  // 不用点：工具跑完 5 秒后自动在对话右侧的侧栏里打开（不跳走，对话还在旁边）；打开后卡片上的倒计时消失
+  await expect(editor(page)).toBeVisible({ timeout: 10_000 });
+  await expect(card.getByTestId('auto-open-notice')).toHaveCount(0);
   await expect(page.locator('main[data-view]')).toHaveAttribute('data-view', /^chat:/);
   await expect(page.getByTestId('timeline')).toBeVisible();
   await expect(title(page)).toHaveText('E2E 宣传片');
@@ -384,6 +385,25 @@ test('真实模型：create_video_project → 工程卡片 → 打开剪辑器�
   for (const label of ['a.mp4', 'b.mp4', 'music.m4a', '第一句', '第二句']) await expect(clipBlock(page, label)).toBeVisible();
 
   // 关掉侧栏
+  await closeEditor(page);
+
+  // 再建一个工程，这次在倒计时里点「取消自动打开」：过了 5 秒也不会打开；之后手动点卡片照常能开
+  const input = page.getByLabel('消息');
+  await input.fill('请再只调用一次 create_video_project 工具，参数：name 为「E2E 第二条」；clips 为 [{path: "media/b.mp4"}]。不要调用其它工具，完成后简单回复即可。');
+  await input.press('Enter');
+  const second = page.getByTestId('video-project-card').filter({ hasText: 'E2E 第二条' });
+  const notice = second.getByTestId('auto-open-notice');
+  await expect(notice).toBeVisible({ timeout: 60_000 });
+  await expect(notice).toContainText(/[1-5] 秒后自动打开/);
+  await page.screenshot({ path: join(screens, 'video-1b-auto-open-countdown.png') });
+  await notice.getByRole('button', { name: '取消自动打开' }).click();
+  await expect(notice).toHaveCount(0);
+  await waitTurn(page);
+  await page.waitForTimeout(6_000);
+  await expect(editor(page)).toBeHidden();
+  await second.getByRole('button', { name: '打开剪辑器' }).click();
+  await expect(editor(page)).toBeVisible();
+  await expect(title(page)).toHaveText('E2E 第二条');
   await closeEditor(page);
   await app.close();
 });

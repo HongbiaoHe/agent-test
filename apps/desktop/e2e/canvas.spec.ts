@@ -11,7 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-import { apiKey, launch, newChat, saveGoogleKey, screens, sendAndWait, tempDirs, waitTurn } from './helpers';
+import { apiKey, launch, newChat, saveGoogleKey, screens, tempDirs, waitTurn } from './helpers';
 
 const webApi = process.env.SPARK_E2E_WEB_API ?? '';
 const EMAIL = 'e2e-spark-canvas@example.test';
@@ -101,22 +101,43 @@ test('画布：列表新建 → 改名 → 右侧对话里本机 agent 建节点
     await expect(page.locator('main[data-view^="chat:"]')).toBeVisible();
     await expect(page.getByTestId('timeline')).toContainText('镜头一');
 
-    // 5) 普通对话里让 agent 新建画布：画布在对话右侧的侧栏里实时打开（不跳走、不再带一个对话栏），
-    // 对话里出现画布卡片；关掉侧栏后点卡片再打开；「展开全部」盖住对话区，左侧会话栏还在
+    // 5) 普通对话里让 agent 新建画布：对话里出现画布卡片并倒计时，5 秒后画布自动在对话右侧的侧栏里打开
+    // （不跳走、不再带一个对话栏）；关掉侧栏后点卡片再打开；「展开全部」盖住对话区，左侧会话栏还在
     await newChat(page);
     const cardTitle = `卡片画布 ${Date.now()}`;
-    await sendAndWait(page, `调用 create_canvas 新建一块标题为「${cardTitle}」的画布，然后直接结束，不要做别的，也不要问我。`, {
-      approve: false,
-    });
     const side = page.getByTestId('chat-side-panel');
     const sideCanvas = side.getByTestId('canvas-view');
+    const createInput = page.getByLabel('消息');
+    await createInput.fill(`调用 create_canvas 新建一块标题为「${cardTitle}」的画布，然后直接结束，不要做别的，也不要问我。`);
+    await createInput.press('Enter');
+    const card = page.getByTestId('canvas-card').filter({ hasText: cardTitle });
+    const notice = card.getByTestId('auto-open-notice');
+    // 倒计时中：卡片上有提示，侧栏还没开
+    await expect(notice).toBeVisible({ timeout: 60_000 });
+    await expect(notice).toContainText(/[1-5] 秒后自动打开/);
+    await expect(side).toBeHidden();
+    await page.screenshot({ path: join(screens, 'canvas-3a-auto-open-countdown.png') });
+    // 不用点：到点自己打开，卡片上的倒计时消失
     await expect(sideCanvas.getByRole('button', { name: cardTitle })).toBeVisible({ timeout: 20_000 });
+    await expect(notice).toHaveCount(0);
+    await waitTurn(page, { approve: false });
     await expect(side.getByTestId('canvas-chat-panel')).toHaveCount(0);
     await expect(page.locator('main[data-view^="chat:"]')).toBeVisible();
     await expect(page.getByLabel('消息')).toBeInViewport();
-    const card = page.getByTestId('canvas-card');
-    await expect(card).toContainText(cardTitle);
     await page.screenshot({ path: join(screens, 'canvas-3-side-panel.png') });
+
+    // 再建一块，这次在倒计时里取消：过了 5 秒侧栏里仍只有第一块画布
+    const cancelTitle = `取消打开 ${Date.now()}`;
+    await createInput.fill(`再调用一次 create_canvas 新建一块标题为「${cancelTitle}」的画布，然后直接结束，不要做别的，也不要问我。`);
+    await createInput.press('Enter');
+    const cancelCard = page.getByTestId('canvas-card').filter({ hasText: cancelTitle });
+    await expect(cancelCard.getByTestId('auto-open-notice')).toBeVisible({ timeout: 60_000 });
+    await cancelCard.getByRole('button', { name: '取消自动打开' }).click();
+    await expect(cancelCard.getByTestId('auto-open-notice')).toHaveCount(0);
+    await waitTurn(page, { approve: false });
+    await page.waitForTimeout(6_000);
+    await expect(side.getByRole('tab')).toHaveCount(1);
+    await expect(sideCanvas.getByRole('button', { name: cardTitle })).toBeVisible();
     // 关闭侧栏是收起：画布的标签还留着（没有卸载），点卡片就是切回这个标签
     await side.getByRole('button', { name: '关闭侧栏' }).click();
     await expect(side).toBeHidden();

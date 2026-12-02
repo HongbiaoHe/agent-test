@@ -17,6 +17,7 @@ import type { WorkspacePermission } from '../../../../shared/workspace';
 import { attachmentTypeOf } from '@/components/attachments/attachments';
 import { ChatThread } from './components/chat-thread';
 import { ConversationTitleMenu, ConversationToolbarIcons } from './components/conversation-toolbar';
+import { AutoOpenProvider } from './auto-open';
 import { PreviewAutoOpen } from './components/preview-card';
 import { DetailPanel } from './components/detail-panel';
 import { conversationKey, useConversation } from './hooks/use-conversation';
@@ -26,7 +27,6 @@ import { FileViewerProvider } from '../viewer/file-viewer';
 import { CREATOR_MODE_ID } from '../../../../shared/modes';
 import { writeModePreference } from '../modes/mode-preference';
 import { useHostStatus, useModelOptions } from '../llm/api';
-import { CanvasAutoOpen } from '../canvas/canvas-auto-open';
 import { CanvasOpenerContext, useOpenCanvas } from '../canvas/open-canvas-context';
 import { ChatSidePanel } from '../side-panel/chat-side-panel';
 import { ConversationDetails } from '../side-panel/conversation-details';
@@ -172,7 +172,8 @@ export function ChatView({
       onShowSite={embedded ? undefined : side.openSite}
     >
       <PreviewAutoOpen conversationId={id} />
-      {!embedded && <CanvasAutoOpen conversationId={id} onOpen={side.openCanvas} />}
+      {/* 剪辑工程 / 画布的创建工具实时跑完：卡片倒计时 5 秒自动打开，可取消；嵌在画布页里时不自动开（不把正在看的画布换掉） */}
+      <AutoOpenProvider conversationId={id} enabled={!embedded}>
       {/* 剪辑工程卡片、画布卡片、工作区面板经这两个上下文打开：在对话里开到侧栏；嵌在画布页里时沿用外壳的（切整页） */}
       <VideoEditorOpenerContext.Provider value={embedded ? outerVideoOpener : (target) => side.openVideo(target.path)}>
       <CanvasOpenerContext.Provider value={embedded ? outerCanvasOpener : (target) => side.openCanvas(target.canvasId)}>
@@ -316,6 +317,7 @@ export function ChatView({
       </div>
       </CanvasOpenerContext.Provider>
       </VideoEditorOpenerContext.Provider>
+      </AutoOpenProvider>
     </FileViewerProvider>
   );
 }

@@ -218,6 +218,11 @@ export const chat = {
     creator: 'Creator',
     creatorHint: 'Design and save your own modes with AI',
   },
+  autoOpen: {
+    countdown_one: 'Opens automatically in {{count}} second',
+    countdown_other: 'Opens automatically in {{count}} seconds',
+    cancel: "Don't open",
+  },
   modeSaved: {
     created: 'Mode created',
     updated: 'Mode updated',

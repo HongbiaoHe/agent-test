@@ -212,6 +212,10 @@ export const chat = {
     creator: '創造模式',
     creatorHint: '和 AI 一起設計並儲存你自己的模式',
   },
+  autoOpen: {
+    countdown_other: '{{count}} 秒後自動開啟',
+    cancel: '取消自動開啟',
+  },
   modeSaved: {
     created: '已建立模式',
     updated: '已更新模式',
