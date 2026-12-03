@@ -1228,7 +1228,7 @@ export class MediaService {
 
   /** 画布 agent 给生成节点设模型前的校验（见 AigcService.prepareNodeConfig）。 */
   prepareNodeConfig(
-    type: 'image' | 'video',
+    type: 'image' | 'video' | 'audio',
     req: Parameters<AigcService['prepareNodeConfig']>[1],
   ) {
     return this.aigc.prepareNodeConfig(type, req);

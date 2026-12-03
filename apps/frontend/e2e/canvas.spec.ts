@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import type { CanvasMessage, CanvasSnapshot } from "@/lib/api";
+import type { AigcCatalog, CanvasMessage, CanvasSnapshot } from "@/lib/api";
 
 import { apiOk, loggedInAs, uniqueTag } from "./helpers";
 import {
@@ -78,7 +78,7 @@ async function addNodeAt(
   id: string,
   x: number,
   y: number,
-  typeLabel: "Image" | "Video",
+  typeLabel: "Image" | "Video" | "Audio",
 ): Promise<CanvasSnapshot["nodes"][number]> {
   const known = (await getCanvas(page, id)).nodes.map((n) => n.id);
   await page.mouse.click(x, y, { button: "right" });
@@ -357,6 +357,251 @@ test("build structure by hand: nodes, prompts, model settings, edge; survives re
   await expectNoGeneration(page, id);
 });
 
+test("audio node by hand: prompt, audio model list, feeds a video node; survives reload", async ({
+  page,
+}) => {
+  const tag = uniqueTag();
+  const narration = `E2E the morning city slowly wakes up ${tag}`;
+  const id = await createCanvas(page, `E2E Audio ${tag}`);
+  createdCanvases.push(id);
+  await openCanvas(page, id, false);
+
+  // 右键菜单里有音频生成节点；建出来的是 audio_gen
+  const audio = await addNodeAt(page, id, 500, 500, "Audio");
+  expect(audio.type).toBe("audio_gen");
+  const audioCard = flowNode(page, audio.id);
+  const box = await stableBox(audioCard);
+  const video = await addNodeAt(page, id, box.x + box.width + 260, box.y + box.height / 2, "Video");
+
+  // 提示词：占位文字说明这里写要念的内容；写完落库
+  let panel = await selectNode(page, audio.id);
+  await expect(panel.getByLabel("Prompt")).toHaveAttribute("placeholder", /text to speak/i);
+  await panel.getByLabel("Prompt").fill(narration);
+  await expect.poll(() => expectNodeField(page, id, audio.id, "prompt")).toBe(narration);
+  await expect(panel.getByRole("button", { name: "Generate" })).toBeVisible();
+
+  // 模型区列的是音频模型（来自 /aigc/models?type=audio）；选一个，落在节点上
+  const catalog = await apiOk<AigcCatalog>(page, "/aigc/models?type=audio");
+  expect(catalog.type).toBe("audio");
+  const first = catalog.channels[0]?.models[0];
+  expect(first, "audio model catalog is empty").toBeDefined();
+  if (!first) return;
+  await expect(panel.getByTitle("Model")).not.toHaveText("");
+  await panel.getByTitle("Model").click();
+  // 默认模型的名字同时写在触发按钮上：列表里的那一项排在后面
+  await page
+    .getByRole("button", { name: first.display_name ?? first.model_alias, exact: true })
+    .last()
+    .click();
+  await expect.poll(() => expectNodeField(page, id, audio.id, "mediaModel")).toBe(first.model_alias);
+  await collapseComposer(page);
+
+  // 音频节点的出口连到生视频节点的入口：音频作为视频的参考素材
+  const from = await audioCard.locator(".react-flow__handle.source").boundingBox();
+  const to = await flowNode(page, video.id).locator(".react-flow__handle.target").boundingBox();
+  if (!from || !to) throw new Error("handles not found");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move((from.x + to.x) / 2, from.y + 40, { steps: 8 });
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await getCanvas(page, id)).edges.length).toBe(1);
+  const edge = (await getCanvas(page, id)).edges[0];
+  expect({ source: edge.source, target: edge.target }).toEqual({ source: audio.id, target: video.id });
+
+  // 刷新后都还在
+  await page.reload();
+  await waitCanvasReady(page);
+  const snap = await getCanvas(page, id);
+  expect(snap.nodes.find((n) => n.id === audio.id)).toMatchObject({
+    type: "audio_gen",
+    prompt: narration,
+    mediaModel: first.model_alias,
+  });
+  await expect(flowNode(page, audio.id)).toBeVisible();
+  await expect(flowEdge(page, edge.id)).toBeVisible();
+  panel = await selectNode(page, audio.id);
+  await expect(panel.getByLabel("Prompt")).toHaveValue(narration);
+});
+
+// 这一条会产生一次「测试模式」生成：不调生成服务、不花额度，产物是本地的占位音频。
+// 画布不进 createdCanvases（afterEach 对那里的画布断言「没有任何生成」）；页面本身不发生成请求（经接口触发）。
+test("audio node in test mode: placeholder clip is generated and plays on the card", async ({ page }) => {
+  const tag = uniqueTag();
+  const id = await createCanvas(page, `E2E Audio Mock ${tag}`);
+  // 这个环境关了测试模式（CANVAS_MOCK_MEDIA_ENABLED=false）就跳过：真实生成要花额度，不在这里跑
+  test.skip(!(await getCanvas(page, id)).mockMediaAvailable, "canvas test mode is disabled in this environment");
+  await apiOk(page, `/canvas/${id}`, { method: "PATCH", body: { mockMedia: true } });
+  expect((await getCanvas(page, id)).mockMedia).toBe(true);
+  await openCanvas(page, id, false);
+
+  const audio = await addNodeAt(page, id, 500, 500, "Audio");
+  const panel = await selectNode(page, audio.id);
+  await panel.getByLabel("Prompt").fill(`E2E narration ${tag}`);
+  await expect.poll(() => expectNodeField(page, id, audio.id, "prompt")).toBe(`E2E narration ${tag}`);
+  await collapseComposer(page);
+
+  await apiOk(page, `/canvas/${id}/nodes/${audio.id}/generate`, { method: "POST" });
+  await expect
+    .poll(() => expectNodeField(page, id, audio.id, "mediaStatus"), { timeout: 90_000 })
+    .toBe("done");
+  const done = (await getCanvas(page, id)).nodes.find((n) => n.id === audio.id);
+  expect(done?.mediaMock).toBe(true);
+  expect(done?.outputs).toEqual([{ type: "audio", content: done?.mediaVersionId }]);
+  // 卡片上出现播放器，并且真的载入了一段音频
+  const player = flowNode(page, audio.id).locator("audio");
+  await expect(player).toBeVisible({ timeout: 30_000 });
+  await expect
+    .poll(() => player.evaluate((el) => (el instanceof HTMLAudioElement ? el.duration : 0)), { timeout: 30_000 })
+    .toBeGreaterThan(1);
+  await resetCanvas(page, id);
+});
+
+// agent 动作动画：画布被 agent 占用期间，它新建的节点由一枚鼠标拉开；它更新的节点、接上的线，
+// 亮起同色光效、鼠标在节点上走几处干活；演完都消失。同时在演的几处颜色互不相同。
+// 以「desktop 本机 agent」的身份走 canvas-agent 接口占用画布并操作——不经模型，时序可控；只改结构，不生成。
+test("agent activity on the canvas: new nodes are drawn in, updates and new edges get a working cursor", async ({
+  page,
+}) => {
+  const id = await createCanvas(page, `E2E Activity ${uniqueTag()}`);
+  createdCanvases.push(id);
+  await openCanvas(page, id, false);
+  const arrival = page.getByTestId("agent-arrival");
+  const working = page.getByTestId("agent-working");
+  const edgeGlow = page.getByTestId("agent-edge");
+  const arriving = page.locator(".canvas-node--arriving");
+  const colorsOf = (fx: Locator) => fx.evaluateAll((els) => els.map((el) => el.getAttribute("data-color")));
+  const holderId = `e2e-${uniqueTag()}`;
+  const asAgent = (op: Record<string, unknown>) =>
+    apiOk<{ patch: { node?: { id: string } } }>(page, `/canvas-agent/${id}/ops`, {
+      method: "POST",
+      body: { holderId, op },
+    });
+  const addAsAgent = async (type: string, label: string, x: number): Promise<string> => {
+    const { patch } = await asAgent({ op: "add_node", type, label, x, y: 0 });
+    if (!patch.node) throw new Error("add_node returned no node");
+    return patch.node.id;
+  };
+
+  await apiOk(page, `/canvas-agent/${id}/lock`, { method: "POST", body: { holderId, label: "E2E Agent" } });
+  try {
+    // 占用到了页面上（工作光晕出现）再动手
+    await expect(page.locator(".canvas-working-overlay")).toBeVisible();
+
+    // 1) 新建：三个节点同时入场，各有一枚鼠标 + 方框，颜色互不相同；卡片自己处在「被拉开」的状态
+    const [shot, narration, clip] = await Promise.all([
+      addAsAgent("image_gen", "Shot", 0),
+      addAsAgent("audio_gen", "Narration", 340),
+      addAsAgent("video_gen", "Clip", 680),
+    ]);
+    await expect(arrival).toHaveCount(3);
+    await expect(arriving).toHaveCount(3);
+    expect(new Set(await colorsOf(arrival)).size).toBe(3);
+    // 拉满后鼠标与方框消失，节点留在画布上
+    await expect(arrival).toHaveCount(0, { timeout: 5_000 });
+    await expect(arriving).toHaveCount(0);
+    await expect(page.locator(".react-flow__node")).toHaveCount(3);
+
+    // 2) 更新：两个节点同时被改 → 各亮起一处「干活」（不是拉开），颜色不同；演完消失
+    await Promise.all([
+      asAgent({ op: "update_node", nodeId: shot, prompt: "an orange cat on a windowsill" }),
+      asAgent({ op: "update_node", nodeId: narration, label: "Voice-over" }),
+    ]);
+    await expect(working).toHaveCount(2);
+    await expect(flowNode(page, shot).getByTestId("agent-working")).toHaveCount(1);
+    await expect(flowNode(page, narration).getByTestId("agent-working")).toHaveCount(1);
+    expect(new Set(await colorsOf(working)).size).toBe(2);
+    await expect(arrival).toHaveCount(0);
+    await expect(arriving).toHaveCount(0);
+    await expect(working).toHaveCount(0, { timeout: 5_000 });
+
+    // 3) 连线：新连线描一遍光，鼠标在目标节点上干活，两者同色；演完消失、连线留着
+    await asAgent({ op: "add_edge", source: narration, target: clip });
+    await expect(edgeGlow).toHaveCount(1);
+    await expect(flowNode(page, clip).getByTestId("agent-working")).toHaveCount(1);
+    await expect(working).toHaveCount(1);
+    const glowColor = await edgeGlow.evaluate((el) => getComputedStyle(el).stroke);
+    const cursorColor = await working.locator("svg").evaluate((el) => getComputedStyle(el).fill);
+    expect(glowColor).toBe(cursorColor);
+    await expect(edgeGlow).toHaveCount(0, { timeout: 5_000 });
+    await expect(working).toHaveCount(0);
+    await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+
+    // 4) 挪位置也是 agent 的动作（update_node 带坐标）：同样演一段干活
+    await asAgent({ op: "update_node", nodeId: shot, x: 0, y: 220 });
+    await expect(flowNode(page, shot).getByTestId("agent-working")).toHaveCount(1);
+    await expect(working).toHaveCount(0, { timeout: 5_000 });
+  } finally {
+    await apiOk(page, `/canvas-agent/${id}/unlock`, { method: "POST", body: { holderId } });
+  }
+
+  // 没被占用时用户自己加的节点：直接出现，不演
+  await expect(page.locator(".canvas-working-overlay")).toHaveCount(0);
+  const box = await page.locator(".react-flow").boundingBox();
+  if (!box) throw new Error("canvas is not laid out");
+  const mine = await addNodeAt(page, id, box.x + 120, box.y + 160, "Image");
+  await expect(flowNode(page, mine.id).locator(".canvas-node")).not.toHaveClass(/canvas-node--arriving/);
+  await expect(arrival).toHaveCount(0);
+  await expect(working).toHaveCount(0);
+});
+
+// 状态胶囊里的「Auto-focus」开关：agent 操控期间视野要不要跟着它刚建的节点走。默认开，选择记在本机。
+// 同样以「desktop 本机 agent」的身份占用画布并加节点，不经模型、不生成。
+test("auto-focus switch in the agent status pill: off keeps the view still, on follows new nodes; remembered", async ({
+  page,
+}) => {
+  const id = await createCanvas(page, `E2E Follow ${uniqueTag()}`);
+  createdCanvases.push(id);
+  await openCanvas(page, id, false);
+  const holderId = `e2e-${uniqueTag()}`;
+  const lock = () =>
+    apiOk(page, `/canvas-agent/${id}/lock`, { method: "POST", body: { holderId, label: "E2E Agent" } });
+  const addAsAgent = (label: string, x: number, y: number) =>
+    apiOk(page, `/canvas-agent/${id}/ops`, {
+      method: "POST",
+      body: { holderId, op: { op: "add_node", type: "image_gen", label, x, y } },
+    });
+  const viewport = () => page.locator(".react-flow__viewport").evaluate((el) => getComputedStyle(el).transform);
+  const arrival = page.getByTestId("agent-arrival");
+  const follow = page.getByRole("switch", { name: "Auto-focus on agent changes" });
+
+  await lock();
+  try {
+    // 胶囊出现时开关就在里面，默认开
+    await expect(page.getByText("Desktop agent is editing")).toBeVisible();
+    await expect(follow).toBeChecked();
+    await addAsAgent("First", 0, 0);
+    await expect(arrival).toHaveCount(1);
+    await expect(arrival).toHaveCount(0, { timeout: 5_000 });
+
+    // 关掉：记在本机，刷新后还是关的
+    await follow.click();
+    await expect(follow).not.toBeChecked();
+    await page.reload();
+    await waitCanvasReady(page);
+    await lock();
+    await expect(follow).not.toBeChecked();
+
+    // 关着的时候 agent 在很远的地方建节点：节点照样入场，视野不动
+    await expect(flowNode(page, (await getCanvas(page, id)).nodes[0].id)).toBeVisible();
+    const still = await viewport();
+    await addAsAgent("Far away", 3000, 2000);
+    await expect(arrival).toHaveCount(1);
+    await expect(arrival).toHaveCount(0, { timeout: 5_000 });
+    expect(await viewport()).toBe(still);
+
+    // 打开：再建一个远处的节点，视野跟过去
+    await follow.click();
+    await expect(follow).toBeChecked();
+    await addAsAgent("Other side", -3000, -2000);
+    await expect.poll(viewport, { timeout: 5_000 }).not.toBe(still);
+  } finally {
+    await apiOk(page, `/canvas-agent/${id}/unlock`, { method: "POST", body: { holderId } });
+  }
+  // 没有 agent 在操控时胶囊与开关一起消失
+  await expect(follow).toHaveCount(0);
+});
+
 test("agent builds the workflow in review mode without generating", async ({ page }, testInfo) => {
   test.setTimeout(540_000);
   const tag = `E2EMARK${uniqueTag()}`;
@@ -381,6 +626,10 @@ test("agent builds the workflow in review mode without generating", async ({ pag
   await composerInput.press("Enter");
   expect((await posted).ok()).toBe(true);
   expect((await getCanvas(page, id)).approvalMode).toBe("review");
+  // 跑起来后顶栏的「Agent working」胶囊里带着自动聚焦开关，默认开
+  await expect(page.getByRole("switch", { name: "Auto-focus on agent changes" })).toBeChecked({
+    timeout: 30_000,
+  });
 
   // 等这一轮结束；中途停下来等审批 / 提问就拒绝（审批）或让它按结构继续（提问）
   const deadline = Date.now() + 480_000;

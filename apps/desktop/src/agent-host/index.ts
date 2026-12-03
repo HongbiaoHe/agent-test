@@ -186,6 +186,7 @@ const runs = new RunService({
   llm,
   resolveModel,
   skillsChanged,
+  modesChanged,
   emit: (conversationId, event) =>
     broadcast({
       kind: 'event',

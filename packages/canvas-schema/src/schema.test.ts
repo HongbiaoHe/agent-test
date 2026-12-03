@@ -3,12 +3,15 @@ import { test } from 'node:test';
 import {
   applyPatch,
   buildAgentCanvasContext,
+  CANVAS_NODE_IO,
   CANVAS_STATE_MARKER,
   canConnectNodeTypes,
   clampNodeLabel,
   clipOrderTag,
   collectGenerationInputs,
+  GEN_NODE_MEDIA,
   isCanvasBusy,
+  isGenNodeType,
   NODE_LABEL_MAX,
   nodeLabelLength,
   resolveNodeIdIn,
@@ -144,4 +147,36 @@ test('节点标题上限按码点计：emoji 不算两个；兜底标题截断�
   assert.equal(clampNodeLabel(long), 'a'.repeat(NODE_LABEL_MAX));
   const tail = 'a'.repeat(NODE_LABEL_MAX - 1) + '😀😀';
   assert.equal(clampNodeLabel(tail), 'a'.repeat(NODE_LABEL_MAX - 1) + '😀');
+});
+
+test('音频生成节点：收音频 / 图片、产出音频给生视频；update patch 不带 outputs 时沿用旧值', () => {
+  assert.deepEqual(CANVAS_NODE_IO.audio_gen, { inputs: ['audio', 'image'], outputs: ['audio'] });
+  assert.equal(canConnectNodeTypes('audio_gen', 'video_gen'), true);
+  assert.equal(canConnectNodeTypes('image_gen', 'audio_gen'), true);
+  assert.equal(canConnectNodeTypes('video_gen', 'audio_gen'), false);
+  assert.equal(canConnectNodeTypes('audio_gen', 'video_concat'), false);
+  assert.equal(isGenNodeType('audio_gen'), true);
+  assert.equal(isGenNodeType('audio_upload'), false);
+  assert.equal(GEN_NODE_MEDIA.audio_gen, 'audio');
+
+  const done = node('a', {
+    type: 'audio_gen',
+    mediaVersionId: 'v-a',
+    mediaStatus: 'done',
+    outputs: [{ type: 'audio', content: 'v-a' }],
+  });
+  const state = { nodes: [done], edges: [], revision: 1 };
+  // 改提示词的 patch 不带 media JOIN：outputs 不能被清空（否则下游生视频以为它还没出片）
+  const patched = applyPatch(state, {
+    op: 'update_node',
+    node: node('a', { type: 'audio_gen', prompt: '新的旁白' }),
+  });
+  assert.deepEqual(patched.nodes[0].outputs, [{ type: 'audio', content: 'v-a' }]);
+  assert.equal(patched.nodes[0].prompt, '新的旁白');
+
+  // 生视频节点把它当音频参考收进来
+  const video = node('v', { type: 'video_gen' });
+  const r = collectGenerationInputs([done, video], [{ source: 'a', target: 'v' }], 'v');
+  assert.deepEqual(r.referenceVersionIds, ['v-a']);
+  assert.deepEqual(r.referenceCounts, { image: 0, video: 0, audio: 1 });
 });

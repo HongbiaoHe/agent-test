@@ -17,9 +17,11 @@ import { StreamService } from '../events/stream.service';
 import { concatVideos } from './video-concat';
 import {
   abortableSleep,
+  MOCK_AUDIO_SECONDS,
   mockDelayMs,
   mockDuration,
   mockSize,
+  renderMockAudio,
   renderMockImage,
   renderMockVideo,
   type MockCard,
@@ -440,8 +442,8 @@ export class MediaProcessor extends WorkerHost {
     signal: AbortSignal,
     gate: PauseGate,
   ): Promise<{ fileName: string; config: AigcMediaConfig }> {
-    if (type !== 'image' && type !== 'video') {
-      throw new Error(`测试模式只支持生图 / 生视频（收到 ${type}）`);
+    if (type !== 'image' && type !== 'video' && type !== 'audio') {
+      throw new Error(`测试模式只支持生图 / 生视频 / 生音频（收到 ${type}）`);
     }
     const picked = await this.pickRefs(
       version.referenceVersionIds,
@@ -496,6 +498,12 @@ export class MediaProcessor extends WorkerHost {
 
     const dir = mediaDataDir();
     await mkdir(dir, { recursive: true });
+    // 音频没有画面：只出一段占位提示音（引用关系、模型与档位照常落在版本上）
+    if (type === 'audio') {
+      const fileName = `${version.id}.wav`;
+      await renderMockAudio(join(dir, fileName), MOCK_AUDIO_SECONDS, signal);
+      return { fileName, config };
+    }
     const size = mockSize(type, params.aspect_ratio);
     if (type === 'image') {
       const fileName = `${version.id}.png`;

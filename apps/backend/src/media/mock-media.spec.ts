@@ -1,3 +1,8 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import {
   MOCK_DELAY_MS,
   mockDelayMs,
@@ -5,7 +10,9 @@ import {
   mockMediaEnabled,
   mockSize,
   mockSvg,
+  renderMockAudio,
 } from './mock-media';
+import { ffmpegBin, probeClip } from './video-concat';
 
 describe('mockMediaEnabled', () => {
   const saved = {
@@ -36,11 +43,13 @@ describe('mockMediaEnabled', () => {
 });
 
 describe('mockDelayMs', () => {
-  it('落在按类型的区间里：图 5–10 秒、视频 10–20 秒', () => {
+  it('落在按类型的区间里：图 5–10 秒、视频 10–20 秒、音频 3–6 秒', () => {
     expect(MOCK_DELAY_MS).toEqual({
       image: [5_000, 10_000],
       video: [10_000, 20_000],
+      audio: [3_000, 6_000],
     });
+    expect(mockDelayMs('audio', () => 0)).toBe(3_000);
     expect(mockDelayMs('image', () => 0)).toBe(5_000);
     expect(mockDelayMs('image', () => 1)).toBe(10_000);
     expect(mockDelayMs('video', () => 0.5)).toBe(15_000);
@@ -87,4 +96,35 @@ describe('mockSvg', () => {
     expect(svg).toContain('MOCK');
     expect(svg).toContain('width="406" height="720"');
   });
+});
+
+/** 真跑 ffmpeg（本机装了才跑）：占位音频是一段能被探测、能播放的 WAV */
+describe('renderMockAudio（真跑 ffmpeg）', () => {
+  it('按给定时长出一段单轨音频', async () => {
+    try {
+      await promisify(execFile)(ffmpegBin(), ['-version']);
+    } catch {
+      return;
+    }
+    const dir = await mkdtemp(join(tmpdir(), 'mock-audio-'));
+    try {
+      const out = join(dir, 'a.wav');
+      await renderMockAudio(out, 2);
+      const { stdout } = await promisify(execFile)('ffprobe', [
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration:stream=codec_type,codec_name',
+        '-of',
+        'csv=p=0',
+        out,
+      ]);
+      expect(stdout).toContain('pcm_s16le,audio');
+      expect(stdout).toMatch(/\n2\.0/);
+      // 没有视频流：按「视频片段」去探测会报错
+      await expect(probeClip(out)).rejects.toThrow('没有视频流');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

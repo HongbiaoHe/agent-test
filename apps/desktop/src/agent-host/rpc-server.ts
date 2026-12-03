@@ -27,6 +27,8 @@ import { hostI18n } from './i18n';
 import { McpError, type McpStore } from './mcp/mcp-store';
 import type { LlmStore } from './llm/llm-store';
 import { type KeyOf, providerConnection } from './llm/model-resolver';
+import { CREATOR_MODE_ID } from '../shared/modes';
+import { CREATOR_MODE, findMode } from './modes/creator-mode';
 import type { ModeStore } from './modes/mode-store';
 import type { RunConfig, RunService } from './run/run-service';
 import { type DesktopRegistry, desktopCapabilities } from './run/tool-registry';
@@ -200,7 +202,7 @@ export function createHandlers(s: Services): Handlers {
       const dir = p.workspaceDir ? await assertWorkspaceDir(p.workspaceDir) : undefined;
       // 模式被删了就按通用模式建（最近用的 modeId 存在 renderer 本地）；模式（或通用模式设置）的默认模型 /
       // 思考档位只在创建时回填（决策 11）
-      const mode = p.modeId ? s.modes.get(p.modeId) : null;
+      const mode = findMode(s.modes, p.modeId ?? null);
       const defaults = mode ?? s.modes.getGeneral();
       const model = p.model ?? defaults.defaultModel ?? s.llm.effectiveRef(null);
       // 已经有空会话（没消息、没重命名、没绑画布）：复用它，不再攒一串空会话
@@ -227,7 +229,8 @@ export function createHandlers(s: Services): Handlers {
       if (p.permission) s.repo.setPermission(p.id, p.permission);
       if (p.pinned !== undefined) s.repo.setPinned(p.id, p.pinned);
       if (p.modeId !== undefined) {
-        if (p.modeId !== null) s.modes.require(p.modeId);
+        // 创造模式是内置的（不在库里），其余必须是还存在的自建模式
+        if (p.modeId !== null && p.modeId !== CREATOR_MODE_ID) s.modes.require(p.modeId);
         s.repo.setMode(p.id, p.modeId);
       }
       // 只改置顶 / 权限 / 目录 / 模式时不走 update：它会刷新 updated_at，置顶会让会话跳到「今天」
@@ -264,6 +267,16 @@ export function createHandlers(s: Services): Handlers {
         customFragments: s.modes.customFragments(),
         ...(await previewEnv(s)),
         subagentModes: s.modes.subagentModes(mode),
+      });
+      return { systemPrompt, unavailable };
+    },
+    // 创造模式（内置、不可改）：设置页只能看它的最终提示词
+    'modes.creator.preview': async () => {
+      const { systemPrompt, unavailable } = resolveMode({
+        mode: CREATOR_MODE,
+        fragmentOverrides: s.modes.fragmentOverrides(),
+        customFragments: s.modes.customFragments(),
+        ...(await previewEnv(s)),
       });
       return { systemPrompt, unavailable };
     },

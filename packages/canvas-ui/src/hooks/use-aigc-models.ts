@@ -13,12 +13,12 @@ import { useCanvasPlatform } from "../platform";
 const STALE_MS = 5 * 60_000;
 
 /**
- * 某类型（image / video）的可选模型目录。
+ * 某类型（image / video / audio）的可选模型目录。
  *
  * 清单与档位取值全部来自服务端（它再转发 aigc 的 GET /channels）——前端不硬编码模型名，
  * 也不自己算默认值：`catalog.default` 就是「没选过时实际会用的那份」，直接拿来显示。
  */
-export function useAigcModels(type: "image" | "video") {
+export function useAigcModels(type: "image" | "video" | "audio") {
   // 怎么拉由宿主决定（CanvasPlatform.listAigcModels）；缓存键不变，与宿主别处的同名查询共用一份
   const { listAigcModels } = useCanvasPlatform();
   return useQuery<AigcCatalog>({

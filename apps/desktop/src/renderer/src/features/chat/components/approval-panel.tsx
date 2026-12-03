@@ -6,11 +6,43 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { SaveModeReview } from "@/features/modes/components/save-mode-review";
+
+import { SAVE_MODE_TOOL, type SaveModeArgs, SaveModeArgsSchema } from "../../../../../shared/modes";
 
 import type { Approval, Decision } from "../lib/thread";
 import { PromptPanel } from "./prompt-panel";
 
 type View = "review" | "edit" | "reply";
+type ActionRequest = Approval["actionRequests"][number];
+
+const argEntries = (a: ActionRequest) =>
+  Object.entries((a.args ?? {}) as Record<string, unknown>);
+
+/** 保存模式的参数；不是 save_mode 或参数不合规时为 null（退回通用的 key-value 展示） */
+function saveModeArgsOf(action: ActionRequest): SaveModeArgs | null {
+  if (action.name !== SAVE_MODE_TOOL) return null;
+  const parsed = SaveModeArgsSchema.safeParse(action.args);
+  return parsed.success ? parsed.data : null;
+}
+
+/** review 视图里一个工具调用的参数：保存模式按模式的样子展示，其余按 key-value */
+function ReviewArgs({ action }: { action: ActionRequest }) {
+  const saveMode = saveModeArgsOf(action);
+  if (saveMode) return <SaveModeReview args={saveMode} />;
+  return (
+    <dl className="space-y-1.5">
+      {argEntries(action).map(([k, v]) => (
+        <div key={k}>
+          <dt className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{k}</dt>
+          <dd className="whitespace-pre-wrap text-foreground/90">
+            {typeof v === "string" ? v : JSON.stringify(v, null, 2)}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 /**
  * 审批面板（基于 PromptPanel，渲染在输入框上方）：
@@ -38,8 +70,7 @@ export function ApprovalPanel({
     "reject",
   ]) as Decision[];
 
-  const argEntries = (a: Approval["actionRequests"][number]) =>
-    Object.entries((a.args ?? {}) as Record<string, unknown>);
+  const hasSaveMode = approval.actionRequests.some((a) => saveModeArgsOf(a) !== null);
 
   function startEdit() {
     setDrafts(
@@ -89,6 +120,8 @@ export function ApprovalPanel({
       icon={ShieldAlert}
       title={t("chat.approval.title")}
       glow
+      // 模式的提示词很长：确认时放宽高度，少滚一些
+      bodyClassName={hasSaveMode && view === "review" ? "max-h-[min(28rem,50vh)]" : undefined}
       footer={
         view === "review" ? (
           <>
@@ -186,18 +219,7 @@ export function ApprovalPanel({
                   ))}
                 </div>
               ) : (
-                <dl className="space-y-1.5">
-                  {argEntries(a).map(([k, v]) => (
-                    <div key={k}>
-                      <dt className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                        {k}
-                      </dt>
-                      <dd className="whitespace-pre-wrap text-foreground/90">
-                        {typeof v === "string" ? v : JSON.stringify(v, null, 2)}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
+                <ReviewArgs action={a} />
               )}
             </div>
           ))}

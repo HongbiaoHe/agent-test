@@ -66,12 +66,16 @@ test('画布：列表新建 → 改名 → 右侧对话里本机 agent 建节点
     await first.getByRole('textbox').press('Enter');
     const panel = page.getByTestId('canvas-chat-panel');
     await expect(panel.getByRole('button', { name: '停止' })).toBeVisible({ timeout: 30_000 });
+    // agent 加的节点带入场动画：一枚鼠标把节点拉开、带一圈方框，拉满后消失
+    await expect(view.getByTestId('agent-arrival').first()).toBeVisible({ timeout: 150_000 });
     // 跑的过程中画布实时出现节点（agent-host 转发的 canvas_patch）
     await expect(view.locator('.react-flow__node')).toHaveCount(2, { timeout: 150_000 });
     const approvals = await waitTurn(page, { approve: false });
     expect(approvals, 'agent 不应发起任何需要审批的操作（生成 / 删除）').toBe(0);
     await expect(page.getByTestId('approval-panel')).toHaveCount(0);
     await expect(view.locator('.react-flow__edge')).toHaveCount(1, { timeout: 30_000 });
+    await expect(view.getByTestId('agent-arrival')).toHaveCount(0);
+    await expect(view.locator('.canvas-node--arriving')).toHaveCount(0);
     // agent 操作期间画布按新节点自动聚焦：两张卡都在视野里（不需要用户自己去找）
     await expect(view.locator('.react-flow__node').filter({ hasText: '镜头一' })).toBeInViewport();
     await expect(view.locator('.react-flow__node').filter({ hasText: '镜头二' })).toBeInViewport();
@@ -87,36 +91,86 @@ test('画布：列表新建 → 改名 → 右侧对话里本机 agent 建节点
     );
     await input.press('Enter');
     const approval = page.getByTestId('approval-panel');
+    // agent 改已有节点：节点上亮起光效、鼠标在上面干活（不是新建时的拉开）
+    await expect(view.getByTestId('agent-working').first()).toBeVisible({ timeout: 120_000 });
+    await expect(view.getByTestId('agent-arrival')).toHaveCount(0);
     await expect(approval).toBeVisible({ timeout: 120_000 });
     await expect(view.locator('.react-flow__node').filter({ hasText: '镜头一A' })).toBeVisible({ timeout: 20_000 });
     await expect(view.getByTestId('canvas-lock-status')).toBeVisible({ timeout: 20_000 });
+    // agent 操控期间状态旁边有「自动聚焦」开关：默认开，可关可开（选择记在本机，这里测完拨回开）
+    const follow = page.getByTestId('canvas-follow-agent');
+    await expect(follow).toBeChecked();
+    await follow.click();
+    await expect(follow).not.toBeChecked();
+    await follow.click();
+    await expect(follow).toBeChecked();
     await page.screenshot({ path: join(screens, 'canvas-2b-approval-locked.png') });
     await approval.getByRole('button', { name: '拒绝', exact: true }).click();
     expect(await waitTurn(page, { approve: false })).toBe(0);
     await expect(view.getByTestId('canvas-lock-status')).toHaveCount(0, { timeout: 20_000 });
     await expect(view.locator('.react-flow__node')).toHaveCount(2);
 
+    // 3c) 音频生成节点：agent 先查音频模型，再建 audio_gen 与 video_gen，把音频连给视频当参考。只搭结构，不生成
+    await input.fill(
+      '分三步做：第一步调用 list_media_models 查看 type 为 audio 的模型；第二步用 add_nodes 一次新建一个 audio_gen 节点（标题「旁白」，提示词写一句中文旁白）和一个 video_gen 节点（标题「成片」，提示词随便写一句英文）；第三步用 connect_nodes 把「旁白」连到「成片」。只建节点和连线，绝对不要触发生成，也不要问我。',
+    );
+    await input.press('Enter');
+    await expect(view.locator('.react-flow__node-audio_gen')).toHaveCount(1, { timeout: 150_000 });
+    // agent 接线：新连线描一遍光
+    await expect(view.getByTestId('agent-edge').first()).toBeVisible({ timeout: 150_000 });
+    expect(await waitTurn(page, { approve: false }), '建音频节点与连线不需要审批').toBe(0);
+    await expect(view.locator('.react-flow__node-audio_gen')).toContainText('旁白');
+    await expect(view.locator('.react-flow__node-video_gen')).toContainText('成片');
+    await expect(view.locator('.react-flow__node')).toHaveCount(4);
+    // 音频 → 视频的连线被接受（端口契约：audio_gen 产出 audio，video_gen 收 audio）
+    await expect(view.locator('.react-flow__edge')).toHaveCount(2, { timeout: 30_000 });
+    // 工具调用收在活动组里：展开这一轮的步骤，确认 agent 真的查过音频模型
+    await panel.getByText(/用时 .* 步/).last().click();
+    await expect(panel.getByText('list_media_models', { exact: true }).last()).toBeVisible();
+    await page.screenshot({ path: join(screens, 'canvas-2c-audio-node.png') });
+
     // 4) 返回对话：右侧对话栏的那个对话出现在侧栏，带着本轮的工具调用
     await view.getByRole('button', { name: '返回对话' }).click();
     await expect(page.locator('main[data-view^="chat:"]')).toBeVisible();
     await expect(page.getByTestId('timeline')).toContainText('镜头一');
 
-    // 5) 普通对话里让 agent 新建画布：画布在对话右侧的侧栏里实时打开（不跳走、不再带一个对话栏），
-    // 对话里出现画布卡片；关掉侧栏后点卡片再打开；「展开全部」盖住对话区，左侧会话栏还在
+    // 5) 普通对话里让 agent 新建画布：对话里出现画布卡片并倒计时，5 秒后画布自动在对话右侧的侧栏里打开
+    // （不跳走、不再带一个对话栏）；关掉侧栏后点卡片再打开；「展开全部」盖住对话区，左侧会话栏还在
     await newChat(page);
     const cardTitle = `卡片画布 ${Date.now()}`;
-    await sendAndWait(page, `调用 create_canvas 新建一块标题为「${cardTitle}」的画布，然后直接结束，不要做别的，也不要问我。`, {
-      approve: false,
-    });
     const side = page.getByTestId('chat-side-panel');
     const sideCanvas = side.getByTestId('canvas-view');
+    const createInput = page.getByLabel('消息');
+    await createInput.fill(`调用 create_canvas 新建一块标题为「${cardTitle}」的画布，然后直接结束，不要做别的，也不要问我。`);
+    await createInput.press('Enter');
+    const card = page.getByTestId('canvas-card').filter({ hasText: cardTitle });
+    const notice = card.getByTestId('auto-open-notice');
+    // 倒计时中：卡片上有提示，侧栏还没开
+    await expect(notice).toBeVisible({ timeout: 60_000 });
+    await expect(notice).toContainText(/[1-5] 秒后自动打开/);
+    await expect(side).toBeHidden();
+    await page.screenshot({ path: join(screens, 'canvas-3a-auto-open-countdown.png') });
+    // 不用点：到点自己打开，卡片上的倒计时消失
     await expect(sideCanvas.getByRole('button', { name: cardTitle })).toBeVisible({ timeout: 20_000 });
+    await expect(notice).toHaveCount(0);
+    await waitTurn(page, { approve: false });
     await expect(side.getByTestId('canvas-chat-panel')).toHaveCount(0);
     await expect(page.locator('main[data-view^="chat:"]')).toBeVisible();
     await expect(page.getByLabel('消息')).toBeInViewport();
-    const card = page.getByTestId('canvas-card');
-    await expect(card).toContainText(cardTitle);
     await page.screenshot({ path: join(screens, 'canvas-3-side-panel.png') });
+
+    // 再建一块，这次在倒计时里取消：过了 5 秒侧栏里仍只有第一块画布
+    const cancelTitle = `取消打开 ${Date.now()}`;
+    await createInput.fill(`再调用一次 create_canvas 新建一块标题为「${cancelTitle}」的画布，然后直接结束，不要做别的，也不要问我。`);
+    await createInput.press('Enter');
+    const cancelCard = page.getByTestId('canvas-card').filter({ hasText: cancelTitle });
+    await expect(cancelCard.getByTestId('auto-open-notice')).toBeVisible({ timeout: 60_000 });
+    await cancelCard.getByRole('button', { name: '取消自动打开' }).click();
+    await expect(cancelCard.getByTestId('auto-open-notice')).toHaveCount(0);
+    await waitTurn(page, { approve: false });
+    await page.waitForTimeout(6_000);
+    await expect(side.getByRole('tab')).toHaveCount(1);
+    await expect(sideCanvas.getByRole('button', { name: cardTitle })).toBeVisible();
     // 关闭侧栏是收起：画布的标签还留着（没有卸载），点卡片就是切回这个标签
     await side.getByRole('button', { name: '关闭侧栏' }).click();
     await expect(side).toBeHidden();
@@ -144,6 +198,22 @@ test('画布：列表新建 → 改名 → 右侧对话里本机 agent 建节点
     expect(await waitTurn(page, { approve: false })).toBe(0);
     await expect(sideCanvas.locator('.react-flow__node').filter({ hasText: '待清空' })).toBeVisible();
     await side.getByRole('button', { name: '关闭侧栏' }).click();
+
+    // 让 agent 按需查看当前画布：get_canvas 只读、不用审批，结果里是画布的节点数据（点开工具详情能看到）
+    expect(
+      await sendAndWait(page, '调用 get_canvas 查看当前画布，然后用一句话告诉我画布上有几个节点。不要调用别的工具，也不要问我。', {
+        approve: false,
+      }),
+    ).toBe(0);
+    await expect(page.getByTestId('approval-panel')).toHaveCount(0);
+    // 思考 + 工具调用收在一个活动组里：先展开这一轮的步骤，再点工具行看详情
+    const steps = page.getByTestId('timeline');
+    await steps.getByText(/用时 .* 步/).last().click();
+    await steps.getByText('get_canvas', { exact: true }).last().click();
+    const detail = page.locator('aside').filter({ hasText: 'get_canvas' });
+    await expect(detail).toContainText('当前画布实时状态');
+    await expect(detail).toContainText('待清空');
+    await page.screenshot({ path: join(screens, 'canvas-3c-get-canvas.png') });
 
     // 6) 列表里有这两块画布（与网页端同一批）
     await page.getByRole('button', { name: '画布', exact: true }).click();

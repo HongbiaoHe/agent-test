@@ -21,13 +21,17 @@ export function mockMediaEnabled(): boolean {
   return process.env.NODE_ENV !== 'production';
 }
 
-export type MockMediaType = 'image' | 'video';
+export type MockMediaType = 'image' | 'video' | 'audio';
 
-/** 模拟耗时区间（毫秒）：视频明显慢于图片，「下游视频等上游图片」才会自然出现。 */
+/** 模拟耗时区间（毫秒）：视频明显慢于图片，「下游视频等上游图片」才会自然出现；音频最快。 */
 export const MOCK_DELAY_MS: Record<MockMediaType, [number, number]> = {
   image: [5_000, 10_000],
   video: [10_000, 20_000],
+  audio: [3_000, 6_000],
 };
+
+/** 占位音频的时长（秒）：真实时长取决于文本与模型，这里给一个固定的短音 */
+export const MOCK_AUDIO_SECONDS = 4;
 
 /** 在区间里随机取一个耗时（并行节点因此以不确定的先后完成）。 */
 export function mockDelayMs(
@@ -39,14 +43,17 @@ export function mockDelayMs(
 }
 
 /** 占位素材的长边像素：不跟清晰度档位走（档位只印在画面上），生成快、文件小、拼接快。 */
-const LONG_SIDE: Record<MockMediaType, number> = { image: 1024, video: 720 };
+const LONG_SIDE: Record<'image' | 'video', number> = {
+  image: 1024,
+  video: 720,
+};
 
 /**
  * 占位素材尺寸：画幅严格按参数（`16:9` / `16x9`），`adaptive` 或认不出按 16:9。
  * 宽高都取偶数——libx264 + yuv420p 要求偶数边长。
  */
 export function mockSize(
-  type: MockMediaType,
+  type: 'image' | 'video',
   aspectRatio: string | undefined,
 ): { width: number; height: number } {
   const m = /^(\d+(?:\.\d+)?)\s*[:x]\s*(\d+(?:\.\d+)?)$/i.exec(
@@ -166,6 +173,35 @@ export async function renderMockVideo(
   } catch (e) {
     if (signal?.aborted) throw e;
     throw new Error(`占位视频渲染失败：${ffmpegMessage(e)}`);
+  }
+}
+
+/**
+ * 一段占位音频（WAV，很轻的提示音）：顶替音频生成节点的产物。用 PCM 是因为任何 ffmpeg 构建都带，
+ * 不依赖 mp3 编码器。
+ */
+export async function renderMockAudio(
+  outPath: string,
+  durationSec: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const args = [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    `sine=frequency=440:sample_rate=44100:duration=${durationSec}`,
+    '-af',
+    'volume=0.1',
+    '-c:a',
+    'pcm_s16le',
+    outPath,
+  ];
+  try {
+    await run(ffmpegBin(), args, { signal });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new Error(`占位音频渲染失败：${ffmpegMessage(e)}`);
   }
 }
 

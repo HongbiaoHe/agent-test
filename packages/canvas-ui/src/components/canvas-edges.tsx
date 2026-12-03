@@ -8,14 +8,18 @@ import {
   type EdgeTypes,
 } from "@xyflow/react";
 
+import { agentEdgeStyle, type AgentEdgeFx } from "./agent-activity";
+
 /**
  * 连线 data：
  * - busy   目标节点正在生成（画布状态推导，见 flow-canvas 的 toRfEdges）
  * - active 本帧是否跑流光（busy 或两端有节点被选中，见 flow-canvas 的 flowEdges）
+ * - agentFx agent 刚接上这条线：演一遍同色的描线光效，演完即撤（见 agent-activity.tsx）
  */
 export interface FlowEdgeData extends Record<string, unknown> {
   busy?: boolean;
   active?: boolean;
+  agentFx?: AgentEdgeFx;
 }
 
 export type FlowEdge = Edge<FlowEdgeData, "flow">;
@@ -67,6 +71,16 @@ function FlowEdgeComponent({
           d={path}
           fill="none"
           style={selectedStroke ?? undefined}
+        />
+      )}
+      {data?.agentFx && (
+        <path
+          key={data.agentFx.seq}
+          className="canvas-agent-edge"
+          data-testid="agent-edge"
+          d={path}
+          pathLength={1}
+          style={agentEdgeStyle(data.agentFx)}
         />
       )}
     </>

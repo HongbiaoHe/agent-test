@@ -21,7 +21,25 @@
   --node-upload: oklch(0.66 0.11 210);
   --node-image: oklch(0.62 0.17 292);
   --node-video: oklch(0.63 0.19 12);
+  --node-audio: oklch(0.64 0.14 70);
   --node-concat: oklch(0.6 0.13 165);
+  /* agent 动作动画的鼠标 / 光效色板（见 components/agent-activity.tsx）：同时在演的几处各取一种。
+     六个色相互相拉开，明度与饱和度对齐，放在一起像一组协作者的光标。 */
+  --agent-cursor-1: oklch(0.64 0.19 42);
+  --agent-cursor-2: oklch(0.6 0.2 292);
+  --agent-cursor-3: oklch(0.62 0.13 190);
+  --agent-cursor-4: oklch(0.6 0.19 255);
+  --agent-cursor-5: oklch(0.63 0.2 350);
+  --agent-cursor-6: oklch(0.63 0.16 145);
+  /* 入场的时长：鼠标落位 → 拖开 → 停留 → 淡出；干活 / 连线：演一整段 + 停留，淡出占掉最后那一截。
+     停留那一段是演完后鼠标与光效原地多留一会儿再消失，免得一闪而过。
+     改这里要同步 agent-activity.tsx 的 ARRIVE_MS / WORK_MS */
+  --agent-fx-delay: 450ms;
+  --agent-fx-draw: 700ms;
+  --agent-fx-work: 1800ms;
+  --agent-fx-hold: 500ms;
+  --agent-fx-out: 450ms;
+  --agent-fx-ease: cubic-bezier(0.3, 0, 0.2, 1);
 }
 
 .dark {
@@ -30,7 +48,14 @@
   --node-upload: oklch(0.8 0.08 210);
   --node-image: oklch(0.78 0.11 292);
   --node-video: oklch(0.78 0.12 12);
+  --node-audio: oklch(0.82 0.1 80);
   --node-concat: oklch(0.8 0.09 165);
+  --agent-cursor-1: oklch(0.8 0.12 55);
+  --agent-cursor-2: oklch(0.78 0.12 292);
+  --agent-cursor-3: oklch(0.8 0.09 190);
+  --agent-cursor-4: oklch(0.78 0.11 255);
+  --agent-cursor-5: oklch(0.8 0.12 350);
+  --agent-cursor-6: oklch(0.8 0.11 145);
 }
 
 /* 高光横扫（节点主视觉骨架、面板附件格共用）。与 web 全局的 media-card-shimmer 同一条曲线，
@@ -304,6 +329,233 @@
 }
 .canvas-node--eligible {
   border-color: color-mix(in oklch, var(--tone) 60%, transparent);
+}
+
+/* agent 动作动画（components/agent-activity.tsx），先是「入场」：画布被 agent / MCP 操控时新出现的节点，
+   由一枚鼠标从左上角拖到右下角拉开，拖动中带一圈同色的发光方框，拉满后鼠标与方框淡出。
+   三样东西共用同一组延时 / 时长 / 曲线，才对得齐：卡片的揭开、方框的长大、鼠标的位移。
+   延时那一段留给镜头——FitOnChange 在新节点到达 500ms 后才开始把视野移过来。 */
+.canvas-node--arriving {
+  animation: canvas-agent-reveal var(--agent-fx-draw) var(--agent-fx-ease)
+    var(--agent-fx-delay) backwards;
+}
+/* 上、左留出负边距：卡片上方那行标题（46px 高）在卡片盒子之外，也要跟着一起揭开 */
+@keyframes canvas-agent-reveal {
+  from {
+    clip-path: inset(-56px 100% 100% -56px round 0 0 var(--radius) 0);
+  }
+  to {
+    clip-path: inset(-56px 0 0 -56px round 0 0 var(--radius) 0);
+  }
+}
+/* 铺满卡片范围的一层，不吃指针事件 */
+.canvas-agent-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+.canvas-agent-fx__frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border: 1.5px solid var(--agent-fx-color);
+  border-radius: var(--radius);
+  background: color-mix(in oklch, var(--agent-fx-color) 7%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in oklch, var(--agent-fx-color) 16%, transparent),
+    0 0 22px 2px color-mix(in oklch, var(--agent-fx-color) 42%, transparent);
+  animation:
+    canvas-agent-draw var(--agent-fx-draw) var(--agent-fx-ease)
+      var(--agent-fx-delay) both,
+    canvas-agent-fade var(--agent-fx-out) ease-out
+      calc(var(--agent-fx-delay) + var(--agent-fx-draw) + var(--agent-fx-hold))
+      forwards;
+}
+@keyframes canvas-agent-draw {
+  from {
+    width: 0;
+    height: 0;
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  to {
+    width: 100%;
+    height: 100%;
+    opacity: 1;
+  }
+}
+@keyframes canvas-agent-fade {
+  to {
+    opacity: 0;
+  }
+}
+/* 鼠标：箭头尖对准方框的右下角（图标的尖在自己左上角偏内 ~3px 处） */
+.canvas-agent-fx__cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 20px;
+  height: 20px;
+  margin: -3px 0 0 -3px;
+  fill: var(--agent-fx-color);
+  stroke: var(--background);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.28));
+  animation:
+    canvas-agent-cursor-in 280ms ease-out both,
+    canvas-agent-drag var(--agent-fx-draw) var(--agent-fx-ease)
+      var(--agent-fx-delay) both,
+    canvas-agent-cursor-out var(--agent-fx-out) ease-out
+      calc(var(--agent-fx-delay) + var(--agent-fx-draw) + var(--agent-fx-hold))
+      forwards;
+}
+@keyframes canvas-agent-cursor-in {
+  from {
+    opacity: 0;
+    translate: -14px -10px;
+    scale: 0.8;
+  }
+}
+@keyframes canvas-agent-drag {
+  from {
+    top: 0;
+    left: 0;
+  }
+  to {
+    top: 100%;
+    left: 100%;
+  }
+}
+@keyframes canvas-agent-cursor-out {
+  to {
+    opacity: 0;
+    translate: 6px 6px;
+  }
+}
+/* 「干活」：agent 改了已有节点（或把线接到它身上）。不拉开——整张卡片亮起同色方框，
+   鼠标在卡片上随机走四处（坐标由组件按种子算好，经 --p0x … --p3y 传进来），后三处各点一下。 */
+.canvas-agent-fx--work .canvas-agent-fx__frame {
+  width: 100%;
+  height: 100%;
+  animation:
+    canvas-agent-glow-in 220ms ease-out both,
+    canvas-agent-fade var(--agent-fx-out) ease-out
+      calc(var(--agent-fx-work) + var(--agent-fx-hold) - var(--agent-fx-out))
+      forwards;
+}
+@keyframes canvas-agent-glow-in {
+  from {
+    opacity: 0;
+  }
+}
+.canvas-agent-fx--work .canvas-agent-fx__cursor {
+  animation:
+    canvas-agent-wander var(--agent-fx-work) var(--agent-fx-ease) both,
+    canvas-agent-work-cursor 180ms ease-out both,
+    canvas-agent-fade var(--agent-fx-out) ease-out
+      calc(var(--agent-fx-work) + var(--agent-fx-hold) - var(--agent-fx-out))
+      forwards;
+}
+/* 走位：每一步后停一下（停的那一小段就是「点一下」的时机，见 canvas-agent-tap） */
+@keyframes canvas-agent-wander {
+  from,
+  10% {
+    left: var(--p0x);
+    top: var(--p0y);
+  }
+  32%,
+  40% {
+    left: var(--p1x);
+    top: var(--p1y);
+  }
+  60%,
+  68% {
+    left: var(--p2x);
+    top: var(--p2y);
+  }
+  88%,
+  to {
+    left: var(--p3x);
+    top: var(--p3y);
+  }
+}
+@keyframes canvas-agent-work-cursor {
+  from {
+    opacity: 0;
+    scale: 0.8;
+  }
+}
+/* 点击的涟漪：跟着鼠标尖走，每到一处扩散一圈 */
+.canvas-agent-fx__tap {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border: 1.5px solid var(--agent-fx-color);
+  border-radius: 999px;
+  opacity: 0;
+  animation:
+    canvas-agent-wander var(--agent-fx-work) var(--agent-fx-ease) both,
+    canvas-agent-tap var(--agent-fx-work) linear both;
+}
+@keyframes canvas-agent-tap {
+  from,
+  32%,
+  59%,
+  87% {
+    opacity: 0;
+    scale: 0.3;
+  }
+  34%,
+  61%,
+  89% {
+    opacity: 0.9;
+    scale: 0.4;
+  }
+  45%,
+  72%,
+  to {
+    opacity: 0;
+    scale: 1.7;
+  }
+}
+/* 「连线」：agent 新接的线用同色光从起点描到终点，随后淡出（路径由 canvas-edges.tsx 画，pathLength=1） */
+.canvas-agent-edge {
+  fill: none;
+  stroke: var(--agent-fx-color);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  pointer-events: none;
+  filter: drop-shadow(
+    0 0 4px color-mix(in oklch, var(--agent-fx-color) 75%, transparent)
+  );
+  animation:
+    canvas-agent-edge-draw 600ms var(--agent-fx-ease) both,
+    canvas-agent-fade var(--agent-fx-out) ease-out
+      calc(var(--agent-fx-work) + var(--agent-fx-hold) - var(--agent-fx-out))
+      forwards;
+}
+@keyframes canvas-agent-edge-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-node--arriving {
+    animation: none;
+  }
+  .canvas-agent-fx,
+  .canvas-agent-edge {
+    display: none;
+  }
 }
 
 /* 卡片**外**的上方一行：左边常驻类型图标 + 标题（点一下就地改），右边 hover 才浮出操作药丸。

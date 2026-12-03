@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { AigcClient } from './aigc.client';
 import {
   agentDerivedDims,
+  audioImageLimit,
   audioReferenceIssues,
   resolveAgentModel,
   toAgentCatalog,
@@ -105,7 +106,7 @@ export class AigcService {
    * dropped：按这个模型，各类上游素材有几个不会被提交（工具回给模型，让它知道这个选择的代价）。
    */
   async prepareNodeConfig(
-    type: 'image' | 'video',
+    type: 'image' | 'video' | 'audio',
     req: {
       model?: string;
       channel?: string;
@@ -121,15 +122,20 @@ export class AigcService {
     const { channel, model } = resolved;
     const firstFrame =
       type === 'video' && videoRefRole(model.model_alias) === 'first_frame';
+    const usedAudio = Math.min(
+      req.referenceCounts.audio,
+      model.audio_input_number,
+    );
     const used: ReferenceCounts = {
-      // 首帧模式只取第一张图（MediaProcessor.loadRefUrls），其余按模型上限截（AigcService.submit）
+      // 首帧模式只取第一张图（MediaProcessor.loadRefUrls），其余按模型上限截（AigcService.submit）；
+      // 音频任务的参考图与参考音频互斥：会带参考音频就不带图（见 audioImageLimit）
       image: Math.min(
         req.referenceCounts.image,
         firstFrame ? 1 : model.image_input_number,
-        model.image_input_number,
+        audioImageLimit(type, usedAudio, model),
       ),
       video: Math.min(req.referenceCounts.video, model.video_input_number),
-      audio: Math.min(req.referenceCounts.audio, model.audio_input_number),
+      audio: usedAudio,
     };
     const checked = validateAgentRequest(model, {
       params: req.params ?? {},
@@ -202,9 +208,17 @@ export class AigcService {
         `aigc 目录里没有模型 ${input.config.channel}/${input.config.model}`,
       );
     }
-    // 按类型各自截到模型上限（保持原顺序）：图 / 视频 / 音频的上限互相独立
+    // 按类型各自截到模型上限（保持原顺序）：图 / 视频 / 音频的上限互相独立；
+    // 音频任务例外——参考图与参考音频互斥，带了参考音频就不带图
     const limits: ReferenceCounts = {
-      image: found.model.image_input_number,
+      image: audioImageLimit(
+        input.type,
+        Math.min(
+          input.references.filter((r) => r.type === 'audio').length,
+          found.model.audio_input_number,
+        ),
+        found.model,
+      ),
       video: found.model.video_input_number,
       audio: found.model.audio_input_number,
     };

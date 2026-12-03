@@ -30,7 +30,8 @@ import type { SettingsSection } from '../settings/settings-dialog';
 import { type GroupKey, groupConversations } from './conversation-groups';
 
 export type View =
-  | { kind: 'chat'; id: string }
+  /** draft：打开时预填进输入框的文字（设置页「让 AI 修改」带过来的那句），不自动发送 */
+  | { kind: 'chat'; id: string; draft?: string }
   | { kind: 'home' }
   /** 剪辑器：path 是该会话工作区里的工程文件（videos/*.sparkvideo.json），「返回对话」回到 conversationId */
   | { kind: 'video'; conversationId: string; path: string }

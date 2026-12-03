@@ -406,6 +406,42 @@ describe('CanvasService', () => {
     );
   });
 
+  it('add_node：音频生成节点出片后的 outputs 是 audio（下游生视频据此当参考音频）', async () => {
+    tx.canvasSession.findUnique.mockResolvedValue({
+      id: 's1',
+      status: 'running',
+      revision: 1,
+    });
+    tx.canvasSession.updateMany.mockResolvedValue({ count: 1 });
+    tx.canvasNode.create.mockResolvedValue({
+      id: 'n-audio',
+      type: 'audio_gen',
+      x: 0,
+      y: 0,
+      version: 0,
+      label: '旁白',
+      prompt: '清晨，城市慢慢醒来。',
+      assetPath: null,
+      mediaGenerationId: 'g-audio',
+    });
+    mockPrisma.mediaVersion.findMany.mockResolvedValue([
+      { id: 'v-audio', generationId: 'g-audio', status: 'done' },
+    ]);
+    const r = await service.applyOp('s1', 'agent', {
+      op: 'add_node',
+      type: 'audio_gen',
+      prompt: '清晨，城市慢慢醒来。',
+      mediaGenerationId: 'g-audio',
+    });
+    expect(r.patch).toMatchObject({
+      op: 'add_node',
+      node: {
+        type: 'audio_gen',
+        outputs: [{ type: 'audio', content: 'v-audio' }],
+      },
+    });
+  });
+
   it('add_node：上传节点的 outputs 来自挂上的上传版本；只有遗留 assetPath 的不产出', async () => {
     tx.canvasSession.findUnique.mockResolvedValue({
       id: 's1',

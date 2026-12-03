@@ -17,6 +17,7 @@ export function PromptPanel({
   children,
   footer,
   className,
+  bodyClassName,
   glow = false,
 }: {
   icon: LucideIcon;
@@ -24,6 +25,8 @@ export function PromptPanel({
   children: ReactNode;
   footer?: ReactNode;
   className?: string;
+  /** 内容区的额外类名（如放宽默认的最大高度） */
+  bodyClassName?: string;
   /** 待处理高光边框：一道光沿边框旋转，吸引用户注意需响应的内容 */
   glow?: boolean;
 }) {
@@ -40,7 +43,7 @@ export function PromptPanel({
         <Icon className="size-3.5 shrink-0 text-primary" />
         <span>{title}</span>
       </div>
-      <div className="max-h-72 overflow-y-auto border-t px-3 py-2.5">
+      <div className={cn("max-h-72 overflow-y-auto border-t px-3 py-2.5", bodyClassName)}>
         {children}
       </div>
       {footer && (

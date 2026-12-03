@@ -104,7 +104,7 @@ export class CanvasWeb {
     );
   }
 
-  async aigcModels(type: 'image' | 'video'): Promise<AigcCatalog> {
+  async aigcModels(type: CanvasIoType): Promise<AigcCatalog> {
     return ownDto(await this.web.get(`/aigc/models?type=${type}`));
   }
 
@@ -130,7 +130,7 @@ export class CanvasWeb {
 
   async nodeConfig(
     id: string,
-    type: 'image' | 'video',
+    type: CanvasIoType,
     req: { model?: string; channel?: string; params?: Record<string, string>; referenceCounts: Record<CanvasIoType, number> },
   ): Promise<CanvasNodeConfigResult> {
     return ownDto(await this.web.post(`/canvas-agent/${enc(id)}/node-config`, { type, ...req }));
@@ -140,7 +140,7 @@ export class CanvasWeb {
     id: string,
     holderId: string,
     input: {
-      type: 'image' | 'video';
+      type: CanvasIoType;
       prompt: string;
       referenceVersionIds?: string[];
       config: { channel?: string; model?: string; params?: Record<string, string> };
@@ -172,7 +172,7 @@ export class CanvasWeb {
     return r.items;
   }
 
-  async modelCatalog(type: 'image' | 'video'): Promise<unknown> {
+  async modelCatalog(type: CanvasIoType): Promise<unknown> {
     return this.web.get(`/media-api/models?type=${type}`);
   }
 }

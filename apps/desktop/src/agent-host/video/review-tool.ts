@@ -25,6 +25,7 @@ import {
   subtitleLayout,
   type VideoProject,
   VideoReviewSchema,
+  visualClips,
   wrapSubtitle,
 } from '@agent-test/video-schema';
 import { z } from 'zod';
@@ -78,7 +79,7 @@ async function renderPreview(opts: ReviewToolOptions, project: VideoProject, dir
   const absBySrc = new Map<string, string>();
   for (const src of projectSources(project)) absBySrc.set(src, await resolveExisting(workspaceDir, src));
   const audioBySrc = new Map<string, boolean>();
-  for (const clip of project.video) {
+  for (const clip of visualClips(project)) {
     if (clip.type !== 'video' || audioBySrc.has(clip.src)) continue;
     audioBySrc.set(clip.src, (await probeMedia(ffprobe, absBySrc.get(clip.src) ?? '', clip.src)).hasAudio);
   }

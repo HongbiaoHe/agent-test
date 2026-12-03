@@ -923,7 +923,9 @@ export type {
 } from "@agent-test/canvas-schema";
 
 /** 可选模型清单（经本服务转发 aigc 的 GET /channels，前端不直连 aigc）。 */
-export function listAigcModels(type: "image" | "video"): Promise<AigcCatalog> {
+export function listAigcModels(
+  type: "image" | "video" | "audio",
+): Promise<AigcCatalog> {
   return request(`/aigc/models?type=${type}`);
 }
 

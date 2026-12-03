@@ -1,6 +1,7 @@
 import { McpAppCard, McpReconnectCard } from "@/components/mcp";
 import { VideoProjectCard } from "@/features/video-editor";
 import { CanvasCard } from "@/features/canvas/components/canvas-card";
+import { ModeSavedCard } from "@/features/modes/components/mode-saved-card";
 
 import type { ThreadItem } from "../lib/thread";
 import { isSameDay } from "../lib/time";
@@ -101,6 +102,8 @@ export function ThreadRows({
       <VideoProjectCard key={r.item.id} conversationId={conversationId as string} info={r.item.info} />
     ) : r.item.kind === "canvas" ? (
       <CanvasCard key={r.item.id} conversationId={conversationId as string} info={r.item.info} />
+    ) : r.item.kind === "mode_saved" ? (
+      <ModeSavedCard key={r.item.id} info={r.item.info} />
     ) : r.item.kind === "bg_task" ? (
       <BackgroundTaskCard key={r.item.id} conversationId={conversationId as string} taskId={r.item.taskId} />
     ) : r.item.kind === "notification" ? (

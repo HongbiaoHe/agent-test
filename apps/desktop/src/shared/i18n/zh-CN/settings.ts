@@ -255,6 +255,15 @@ export const settings = {
     intro: '通用模式 = 全部工具、连接器与技能。模式让你为一类任务固定提示词与可用能力，并可指定默认模型。',
     newMode: '新建模式',
     duplicateGeneral: '从通用复制',
+    createWithAi: '用 AI 创建',
+    creator: {
+      name: '创造模式',
+      builtin: '内置',
+      description: '在对话里和 AI 一起设计模式：它会问清需求、挑选工具与技能、写好提示词，保存前由你确认。只有这个模式里的 AI 能创建和修改模式。',
+      viewPrompt: '查看提示词',
+      editWithAi: '让 AI 修改',
+      editDraft: '修改模式「{{name}}」：',
+    },
     general: '通用',
     list: {
       loadFailed: '加载模式失败',

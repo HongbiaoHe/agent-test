@@ -23,7 +23,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@agent-test/ui/tooltip";
-import type { AigcModel, AigcModelParam } from "@agent-test/canvas-schema";
+import type {
+  AigcModel,
+  AigcModelParam,
+  CanvasGenNodeType,
+  CanvasIoType,
+} from "@agent-test/canvas-schema";
 import { cn } from "@agent-test/ui/utils";
 
 import type { CanvasMessages } from "../i18n/messages";
@@ -43,6 +48,13 @@ import {
 } from "../lib/aigc-params";
 import { CanvasEditorContext } from "./flow-canvas";
 
+/** 媒体类型 → 产出它的生成节点（上游素材的去向按这种节点的端口契约算） */
+const GEN_NODE_OF: Record<CanvasIoType, CanvasGenNodeType> = {
+  image: "image_gen",
+  video: "video_gen",
+  audio: "audio_gen",
+};
+
 /**
  * 节点当前「生效」的模型与档位：节点选过的那个；没选过（或已下线）就是目录给的默认模型。
  * 档位按目录 constraints + 上游输入收窄过——显示的就是真会提交的那份。
@@ -51,7 +63,7 @@ import { CanvasEditorContext } from "./flow-canvas";
  */
 export function useActiveModel(
   nodeId: string,
-  mediaType: "image" | "video",
+  mediaType: CanvasIoType,
   channel: string | null,
   model: string | null,
   params: Record<string, string> | null,
@@ -65,7 +77,7 @@ export function useActiveModel(
   const active = findAigcModel(catalog.data, activeChannel, activeAlias);
   const references = planReferences(
     resolveInputs(nodeId),
-    mediaType === "video" ? "video_gen" : "image_gen",
+    GEN_NODE_OF[mediaType],
     active,
   );
   const derived = active ? references.derived : {};
@@ -99,7 +111,7 @@ export function NodeModelControls({
   params,
 }: {
   nodeId: string;
-  mediaType: "image" | "video";
+  mediaType: CanvasIoType;
   channel: string | null;
   model: string | null;
   params: Record<string, string> | null;
@@ -176,7 +188,7 @@ export function NodeGenerateButton({
   busy,
 }: {
   nodeId: string;
-  mediaType: "image" | "video";
+  mediaType: CanvasIoType;
   channel: string | null;
   model: string | null;
   params: Record<string, string> | null;
@@ -342,7 +354,7 @@ function ParamsPicker({
   onPick,
 }: {
   model: AigcModel;
-  mediaType: "image" | "video";
+  mediaType: CanvasIoType;
   resolved: ResolvedParams;
   disabled: boolean;
   onPick: (dim: string, value: string) => void;
@@ -417,7 +429,8 @@ function ParamsPicker({
         )}
       </PopoverTrigger>
 
-      <PopoverContent className="nowheel w-80 space-y-3 p-3">
+      {/* 音频模型的音色常有几十个：面板限高、内部滚动 */}
+      <PopoverContent className="nowheel max-h-[min(28rem,70vh)] w-80 space-y-3 overflow-y-auto p-3">
         {mode && (
           <Section
             label={t.model.mode}

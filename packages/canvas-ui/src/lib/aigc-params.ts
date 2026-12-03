@@ -166,6 +166,14 @@ export function planReferences(
         audio: model.audio_input_number,
       }
     : { image: Infinity, video: Infinity, audio: Infinity };
+  // 音频生成的参考图与参考音频互斥（上游硬约束，同后端 audioImageLimit）：这次会带参考音频就不带图
+  if (
+    target === "audio_gen" &&
+    limits.audio > 0 &&
+    inputs.some((s) => upstreamOutputType(s, accepted) === "audio")
+  ) {
+    limits.image = 0;
+  }
   const used: Record<CanvasIoType, number> = { image: 0, video: 0, audio: 0 };
   let images = 0;
 

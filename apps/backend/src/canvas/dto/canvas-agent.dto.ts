@@ -62,8 +62,8 @@ class ReferenceCountsDto {
 
 /** 给生成节点设模型前的严格校验（同服务端 agent 的 set_node_model） */
 export class CanvasAgentNodeConfigDto {
-  @IsIn(['image', 'video'])
-  type!: 'image' | 'video';
+  @IsIn(['image', 'video', 'audio'])
+  type!: 'image' | 'video' | 'audio';
 
   @IsOptional()
   @IsString()
@@ -102,8 +102,8 @@ export class CanvasAgentGenerationDto {
   @Matches(HOLDER_RE)
   holderId!: string;
 
-  @IsIn(['image', 'video'])
-  type!: 'image' | 'video';
+  @IsIn(['image', 'video', 'audio'])
+  type!: 'image' | 'video' | 'audio';
 
   @IsString()
   @MaxLength(4000)

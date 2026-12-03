@@ -25,6 +25,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 
 import { AgentLogo, agentDisplayName } from "@/components/mcp-server/agent-logo";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import {
   Tooltip,
   TooltipContent,
@@ -255,8 +256,42 @@ function GenerationControl({
   );
 }
 
-/** agent 运行中的状态胶囊：一颗脉动点 + 一句话 + 只读锁，不用转圈。 */
-function AgentRunningBadge() {
+/** 状态胶囊里的「自动聚焦」开关：agent 操控期间视野要不要跟着它刚建的节点、刚接的线走 */
+interface FollowAgentProps {
+  followAgent: boolean;
+  onFollowAgentChange: (next: boolean) => void;
+}
+
+function FollowAgentSwitch({ followAgent, onFollowAgentChange }: FollowAgentProps) {
+  return (
+    <>
+      <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden />
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-muted-foreground" />
+          }
+        >
+          <span className="max-md:hidden">Auto-focus</span>
+          <Switch
+            size="sm"
+            aria-label="Auto-focus on agent changes"
+            checked={followAgent}
+            onCheckedChange={onFollowAgentChange}
+          />
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          {followAgent
+            ? "The view follows what the agent adds and connects"
+            : "The view stays where you left it while the agent works"}
+        </TooltipContent>
+      </Tooltip>
+    </>
+  );
+}
+
+/** agent 运行中的状态胶囊：一颗脉动点 + 一句话 + 只读锁 + 自动聚焦开关，不用转圈。 */
+function AgentRunningBadge(follow: FollowAgentProps) {
   return (
     <div className="canvas-badge-pop pointer-events-auto flex h-8 items-center gap-2 rounded-full border border-border bg-card/85 pl-2.5 pr-3 text-xs shadow-lg backdrop-blur-md">
       {/* 与侧栏画布列表的运行态圆点同一套语言（见 canvas-sidebar 的 STATUS_DOT） */}
@@ -279,6 +314,7 @@ function AgentRunningBadge() {
           Canvas is read-only while the agent runs
         </TooltipContent>
       </Tooltip>
+      <FollowAgentSwitch {...follow} />
     </div>
   );
 }
@@ -288,7 +324,10 @@ function AgentRunningBadge() {
  * 持锁方有两种：desktop 本机 agent，与经画布 MCP 对外服务操作的第三方 agent（holderId 带 mcp: 前缀）。
  * 锁的说明（desktop 对话标题 / 第三方客户端名）放进 tooltip，胶囊本身保持短句。
  */
-function DesktopLockBadge({ lock }: { lock: CanvasRunLock }) {
+function DesktopLockBadge({
+  lock,
+  ...follow
+}: { lock: CanvasRunLock } & FollowAgentProps) {
   const external = isMcpLock(lock);
   // 外部 agent 的 label 是它自报的名字（Claude Code / Codex / Cursor…），见 AgentLogo
   const agent = external && lock.label ? agentDisplayName(lock.label) : null;
@@ -329,6 +368,7 @@ function DesktopLockBadge({ lock }: { lock: CanvasRunLock }) {
               : "Canvas is read-only while the desktop agent runs"}
         </TooltipContent>
       </Tooltip>
+      <FollowAgentSwitch {...follow} />
     </div>
   );
 }
@@ -349,6 +389,8 @@ export function CanvasHeader({
   saveStates,
   busy,
   desktopLock,
+  followAgent,
+  onFollowAgentChange,
   mockMedia,
   mockMediaAvailable,
   onMockMediaChange,
@@ -365,6 +407,9 @@ export function CanvasHeader({
   busy: boolean;
   /** desktop 本机 agent 正持有运行锁（已过期的不算）：中间浮出「Desktop agent is editing」 */
   desktopLock: CanvasRunLock | null;
+  /** 状态胶囊里的「自动聚焦」开关：agent 操控期间视野是否跟着它的改动走 */
+  followAgent: boolean;
+  onFollowAgentChange: (next: boolean) => void;
   /** 测试模式（Mock）开关 */
   mockMedia: boolean;
   /** 当前环境允许测试模式才显示开关 */
@@ -414,9 +459,18 @@ export function CanvasHeader({
 
       <div className="shrink-0">
         {busy ? (
-          <AgentRunningBadge />
+          <AgentRunningBadge
+            followAgent={followAgent}
+            onFollowAgentChange={onFollowAgentChange}
+          />
         ) : (
-          desktopLock && <DesktopLockBadge lock={desktopLock} />
+          desktopLock && (
+            <DesktopLockBadge
+              lock={desktopLock}
+              followAgent={followAgent}
+              onFollowAgentChange={onFollowAgentChange}
+            />
+          )
         )}
       </div>
 

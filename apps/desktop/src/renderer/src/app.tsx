@@ -13,6 +13,7 @@ import { MODE_CATALOG_KEY, MODES_QUERY_KEY } from '@/lib/api';
 import { ChatView } from './features/chat/chat-view';
 import { LLM_QUERY_KEY, useHostStatus } from './features/llm/api';
 import { readModePreference } from './features/modes/mode-preference';
+import { type ModeChatTarget, ModeChatOpenerContext } from './features/modes/open-mode-chat-context';
 import { LoginView } from './features/auth/login-view';
 import { useWebAccount } from './features/auth/use-web-account';
 import { SettingsDialog, type SettingsSection } from './features/settings/settings-dialog';
@@ -179,6 +180,17 @@ export function App() {
       toast.error(e instanceof Error ? e.message : String(e));
     }
   };
+  /** 用某个模式开一个新会话并切过去（设置页的「用 AI 创建 / 让 AI 修改」、对话里「用它新建会话」） */
+  const openModeChat = (target: ModeChatTarget) => {
+    agent.call('conversations.create', { modeId: target.modeId }).then(
+      (c) => {
+        void qc.invalidateQueries({ queryKey: ['conversations'] });
+        setSettingsOpen(false);
+        navigate({ kind: 'chat', id: c.id, draft: target.draft });
+      },
+      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+    );
+  };
   const openVideoEditor = (target: { conversationId: string; path: string }) =>
     navigate({ kind: 'video', conversationId: target.conversationId, path: target.path });
   const openCanvas = (target: CanvasTarget) =>
@@ -213,6 +225,7 @@ export function App() {
   return (
     // 根部的预览（无会话）：设置里技能详情等 Markdown 的远程链接也能预览；对话里由 ChatView 自己的那层接管
     <FileViewerProvider>
+      <ModeChatOpenerContext.Provider value={openModeChat}>
       <div className="relative flex h-screen overflow-clip">
         {!layout.collapsed && (
           <Sidebar
@@ -252,8 +265,10 @@ export function App() {
             <VideoEditorOpenerContext.Provider value={openVideoEditor}>
               <CanvasOpenerContext.Provider value={openCanvas}>
               <ChatView
-                key={view.id}
+                // 带预填文字打开时换 key：即使复用的是同一个空会话，输入框也按新文字重建
+                key={view.draft ? `${view.id}:${view.draft}` : view.id}
                 id={view.id}
+                initialDraft={view.draft}
                 hasModels={hasModels}
                 onOpenModelSettings={() => openSettings('models')}
                 headerInset={layout.collapsed ? COLLAPSED_HEADER_INSET : undefined}
@@ -334,6 +349,7 @@ export function App() {
           }}
         />
       </div>
+      </ModeChatOpenerContext.Provider>
     </FileViewerProvider>
   );
 }

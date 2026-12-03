@@ -1,6 +1,7 @@
 /**
  * 视频剪辑器端到端（素材用打包的 ffmpeg 现场生成：testsrc 画面 + sine 音频）：
- * 1. 真实模型：agent 调 create_video_project → 对话里的工程卡片 →「打开剪辑器」（在对话右侧侧栏）→ 三轨片段齐全，工程文件可解析；
+ * 1. 真实模型：agent 调 create_video_project → 对话里的工程卡片 → 倒计时 5 秒自动在对话右侧侧栏打开剪辑器（可取消）→
+ *    三轨片段齐全，工程文件可解析；
  * 2. 工作区面板打开工程 → 改出点 / 原声音量 / 加字幕改文本 / 字幕样式 / 背景音乐淡入 → 自动保存落盘 → ⌘Z 撤销一步再落盘；
  * 3. 预览：播放 1 秒后暂停时间前进；<video>/<audio> 经 spark-preview:// 真正载入（含 Range 206）；字幕按时间显示；
  * 4. 导入本机音频为背景音乐：出现在音频轨，文件复制进 media/imports/；
@@ -23,7 +24,7 @@ import { dirname, join } from 'node:path';
 import { parseProject, projectFingerprint, type ReviewFile, type VideoProject } from '@agent-test/video-schema';
 import { type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test';
 import { z } from 'zod';
-import { apiKey, launch, newChat, saveGoogleKey, screens, sendAndWait, stubOpenDialog, tempDirs } from './helpers';
+import { apiKey, launch, newChat, saveGoogleKey, screens, sendAndWait, stubOpenDialog, tempDirs, waitTurn } from './helpers';
 
 const req = createRequire(__filename);
 const FFMPEG = z.string().parse(req('ffmpeg-static'));
@@ -96,8 +97,9 @@ function demoProject(ws: string, media: MediaSet, name = '演示工程'): VideoP
       { id: 'v1', type: 'video', src: media.a, sourceDuration: da, inPoint: 0, outPoint: da, volume: 1, width: 320, height: 240 },
       { id: 'v2', type: 'video', src: media.b, sourceDuration: db, inPoint: 0, outPoint: db, volume: 1, width: 320, height: 240 },
     ],
+    overlays: [],
     audio: [
-      { id: 'a1', src: media.music, role: 'music', sourceDuration: dm, start: 0, inPoint: 0, outPoint: dm, volume: 0.6, fadeIn: 0, fadeOut: 0 },
+      { id: 'a1', src: media.music, role: 'music', track: 0, sourceDuration: dm, start: 0, inPoint: 0, outPoint: dm, volume: 0.6, fadeIn: 0, fadeOut: 0 },
     ],
     subtitles: {
       style: 'bottom-outline',
@@ -337,7 +339,7 @@ function textBands(px: Buffer, w: number, h: number): TextBand[] {
 
 // ---------- 用例 ----------
 
-test('真实模型：create_video_project → 工程卡片 → 打开剪辑器，三轨齐全、工程文件可解析', async () => {
+test('真实模型：create_video_project → 工程卡片 → 倒计时自动打开剪辑器（可取消），三轨齐全、工程文件可解析', async () => {
   test.skip(!apiKey, '需要 SPARK_E2E_GOOGLE_API_KEY');
   const dirs = tempDirs('video-tool');
   mkdirSync(dirs.workspace, { recursive: true });
@@ -370,9 +372,9 @@ test('真实模型：create_video_project → 工程卡片 → 打开剪辑器�
   expect(project.audio.map((c) => c.src)).toEqual(['media/music.m4a']);
   expect(project.subtitles.cues.map((c) => c.text)).toEqual(['第一句', '第二句']);
 
-  // 在对话右侧的侧栏里打开（不跳走）：对话还在旁边
-  await card.getByRole('button', { name: '打开剪辑器' }).click();
-  await expect(editor(page)).toBeVisible();
+  // 不用点：工具跑完 5 秒后自动在对话右侧的侧栏里打开（不跳走，对话还在旁边）；打开后卡片上的倒计时消失
+  await expect(editor(page)).toBeVisible({ timeout: 10_000 });
+  await expect(card.getByTestId('auto-open-notice')).toHaveCount(0);
   await expect(page.locator('main[data-view]')).toHaveAttribute('data-view', /^chat:/);
   await expect(page.getByTestId('timeline')).toBeVisible();
   await expect(title(page)).toHaveText('E2E 宣传片');
@@ -383,6 +385,25 @@ test('真实模型：create_video_project → 工程卡片 → 打开剪辑器�
   for (const label of ['a.mp4', 'b.mp4', 'music.m4a', '第一句', '第二句']) await expect(clipBlock(page, label)).toBeVisible();
 
   // 关掉侧栏
+  await closeEditor(page);
+
+  // 再建一个工程，这次在倒计时里点「取消自动打开」：过了 5 秒也不会打开；之后手动点卡片照常能开
+  const input = page.getByLabel('消息');
+  await input.fill('请再只调用一次 create_video_project 工具，参数：name 为「E2E 第二条」；clips 为 [{path: "media/b.mp4"}]。不要调用其它工具，完成后简单回复即可。');
+  await input.press('Enter');
+  const second = page.getByTestId('video-project-card').filter({ hasText: 'E2E 第二条' });
+  const notice = second.getByTestId('auto-open-notice');
+  await expect(notice).toBeVisible({ timeout: 60_000 });
+  await expect(notice).toContainText(/[1-5] 秒后自动打开/);
+  await page.screenshot({ path: join(screens, 'video-1b-auto-open-countdown.png') });
+  await notice.getByRole('button', { name: '取消自动打开' }).click();
+  await expect(notice).toHaveCount(0);
+  await waitTurn(page);
+  await page.waitForTimeout(6_000);
+  await expect(editor(page)).toBeHidden();
+  await second.getByRole('button', { name: '打开剪辑器' }).click();
+  await expect(editor(page)).toBeVisible();
+  await expect(title(page)).toHaveText('E2E 第二条');
   await closeEditor(page);
   await app.close();
 });
@@ -789,6 +810,7 @@ test('转场：接缝里选转场落盘、成片变短；预览转场中途的�
       { id: 'v1', type: 'video', src: 'media/red.mp4', sourceDuration: 2, inPoint: 0, outPoint: 2, volume: 1, width: W, height: H },
       { id: 'v2', type: 'video', src: 'media/blue.mp4', sourceDuration: 2, inPoint: 0, outPoint: 2, volume: 1, width: W, height: H },
     ],
+    overlays: [],
     audio: [],
     subtitles: { style: 'bottom-outline', cues: [] },
   });
@@ -1057,6 +1079,7 @@ test('字幕导出与预览一致：长中英混排字幕自动换行，三种�
     video: [
       { id: 'v1', type: 'video', src: 'media/solid.mp4', sourceDuration: 3, inPoint: 0, outPoint: 3, volume: 1, width: W, height: H },
     ],
+    overlays: [],
     audio: [],
     subtitles: { style, cues: [{ id: 's1', start: 0, end: 3, text: text(style) }] },
   });
@@ -1107,5 +1130,188 @@ test('字幕导出与预览一致：长中英混排字幕自动换行，三种�
     execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-ss', '1.5', '-i', join(ws, 'exports', out), '-frames:v', '1', join(screens, `video-9-export-${style}.png`)]);
     execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-i', shot, '-vf', `scale=${W}:${H}`, join(screens, `video-9-preview-${style}.png`)]);
   }
+  await app.close();
+});
+
+/** 按住目标中心拖 (dx, dy) 像素（分步移动，触发拖拽阈值） */
+async function dragByXY(page: Page, target: Locator, dx: number, dy: number): Promise<void> {
+  const box = await target.boundingBox();
+  if (!box) throw new Error('拖拽目标不可见');
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 5 });
+  await page.mouse.move(x + dx, y + dy, { steps: 5 });
+  await page.mouse.up();
+}
+
+test('多轨：旧工程里重叠的音频分成两行；上下拖换轨；添加叠加片段，预览与导出都盖在主轨上；主轨片段拖上去再拖回来', async () => {
+  test.setTimeout(240_000);
+  const W = 320;
+  const H = 240;
+  // 行距：视频行 48 + 间隔 4；音频行 32 + 间隔 4
+  const VIDEO_PITCH = 52;
+  const AUDIO_PITCH = 36;
+  const dirs = tempDirs('video-multitrack');
+  const ws = dirs.workspace;
+  mkdirSync(ws, { recursive: true });
+  makeSolidVideo(join(ws, 'media/red.mp4'), 4, `${W}x${H}`, 'red');
+  makeSolidVideo(join(ws, 'media/green.mp4'), 2, `${W}x${H}`, 'lime');
+  makeAudio(join(ws, 'media/music.m4a'), 5);
+  makeAudio(join(ws, 'media/vo.m4a'), 3);
+  // 要导入成叠加片段的文件放在工作区外（导入时复制进 media/imports/）
+  const overSrc = join(dirs.root, 'over.mp4');
+  makeSolidVideo(overSrc, 2, `${W}x${H}`, 'blue');
+  const dRed = durationOf(join(ws, 'media/red.mp4'));
+  const dGreen = durationOf(join(ws, 'media/green.mp4'));
+  const dMusic = durationOf(join(ws, 'media/music.m4a'));
+  const dVo = durationOf(join(ws, 'media/vo.m4a'));
+  const rel = 'videos/multi.sparkvideo.json';
+  // 旧格式：没有 overlays，音频没有 track；两段音频时间重叠（music [0, 5)、vo [1, 4)）
+  writeProject(
+    ws,
+    rel,
+    JSON.stringify({
+      version: 1,
+      name: '多轨',
+      canvas: { width: W, height: H, fps: 30 },
+      video: [
+        { id: 'v1', type: 'video', src: 'media/red.mp4', sourceDuration: dRed, inPoint: 0, outPoint: dRed, volume: 1, width: W, height: H },
+        { id: 'v2', type: 'video', src: 'media/green.mp4', sourceDuration: dGreen, inPoint: 0, outPoint: dGreen, volume: 1, width: W, height: H },
+      ],
+      audio: [
+        { id: 'a1', src: 'media/music.m4a', role: 'music', sourceDuration: dMusic, start: 0, inPoint: 0, outPoint: dMusic, volume: 0.5, fadeIn: 0, fadeOut: 0 },
+        { id: 'a2', src: 'media/vo.m4a', role: 'voice', sourceDuration: dVo, start: 1, inPoint: 0, outPoint: dVo, volume: 1, fadeIn: 0, fadeOut: 0 },
+      ],
+      subtitles: { style: 'bottom-outline', cues: [] },
+    }),
+  );
+  const { app, page } = await launch(dirs);
+  await newChat(page);
+  await openFromPanel(page, rel);
+  await expect(saveState(page)).toHaveText('已保存');
+
+  const rows = (kind: string) => timeline(page).locator(`[data-track-kind="${kind}"]`);
+  const row = (kind: string, track: number) => timeline(page).locator(`[data-track-kind="${kind}"][data-track="${track}"]`);
+  const audioTracks = () => Object.fromEntries(readProject(ws, rel).audio.map((a) => [a.id, a.track]));
+
+  // 1) 重叠的两段音频各占一行，下面多留一条空轨；行标题带序号；还没有叠加轨
+  await expect(rows('audio')).toHaveCount(3);
+  await expect(row('audio', 0).getByRole('button', { name: 'music.m4a', exact: true })).toBeVisible();
+  await expect(row('audio', 1).getByRole('button', { name: 'vo.m4a', exact: true })).toBeVisible();
+  await expect(row('audio', 2).getByRole('button')).toHaveCount(0);
+  await expect(timeline(page).getByText('音频 2', { exact: true })).toBeVisible();
+  await expect(rows('overlay')).toHaveCount(0);
+  // 两个片段块不再叠在一起：上下错开一个行距
+  const musicBox = await clipBlock(page, 'music.m4a').boundingBox();
+  const voBox = await clipBlock(page, 'vo.m4a').boundingBox();
+  expect((voBox?.y ?? 0) - (musicBox?.y ?? 0)).toBe(AUDIO_PITCH);
+  await page.screenshot({ path: join(screens, 'video-13-multitrack-audio.png') });
+
+  // 2) vo 原地往上拖一行：那里被 music 占着 → 留在自己的轨；拖到 music 后面再上移 → 并到第一条轨，空轨收掉；⌘Z 回到两条轨
+  const pps = await timelinePps(page);
+  await dragByXY(page, clipBlock(page, 'vo.m4a'), 0, -AUDIO_PITCH);
+  await expect(row('audio', 1).getByRole('button', { name: 'vo.m4a', exact: true })).toBeVisible();
+  await dragByXY(page, clipBlock(page, 'vo.m4a'), (dMusic - 1 + 0.3) * pps, -AUDIO_PITCH);
+  await expect.poll(audioTracks, { timeout: 10_000 }).toEqual({ a1: 0, a2: 0 });
+  await waitSaved(page);
+  expect(readProject(ws, rel).audio[1].start).toBeGreaterThanOrEqual(dMusic - 0.01);
+  await expect(rows('audio')).toHaveCount(2);
+  await page.keyboard.press('Meta+z');
+  await expect.poll(audioTracks, { timeout: 10_000 }).toEqual({ a1: 0, a2: 1 });
+  await waitSaved(page);
+  await expect(rows('audio')).toHaveCount(3);
+
+  // 3) 播放头放到 1 秒，「添加叠加片段」：出现叠加轨（上面多留一条空轨），片段起点在播放头
+  await seekTimeline(page, 1);
+  await stubOpenDialog(app, [overSrc]);
+  await editor(page).getByRole('button', { name: '添加叠加片段' }).click();
+  await expect.poll(() => readProject(ws, rel).overlays.length, { timeout: 15_000 }).toBe(1);
+  await waitSaved(page);
+  const overlay = readProject(ws, rel).overlays[0];
+  expect(overlay).toMatchObject({ type: 'video', src: 'media/imports/over.mp4', track: 0 });
+  expect(overlay.start).toBeCloseTo(1, 1);
+  await expect(rows('overlay')).toHaveCount(2);
+  await expect(row('overlay', 0).getByRole('button', { name: 'over.mp4', exact: true })).toBeVisible();
+  await expect(timeline(page).getByText('叠加 1', { exact: true })).toBeVisible();
+  // 选中后检查器显示叠加片段的字段
+  await clipBlock(page, 'over.mp4').click();
+  await expect(inspector(page).getByText('叠加视频', { exact: true })).toBeVisible();
+  await expect(inspector(page).getByLabel('起点（秒）')).toBeVisible();
+
+  // 4) 预览：叠加片段只在自己的时间段里显示，并对齐到素材内时间
+  const layer = page.getByTestId('video-overlay');
+  await expect(layer).toHaveCount(1);
+  const visible = () => layer.evaluate((el) => getComputedStyle(el).visibility);
+  const near = (rgb: number[], want: 'red' | 'blue') => {
+    const [r, g, b] = rgb;
+    return want === 'red' ? r > 180 && g < 80 && b < 80 : b > 180 && r < 80 && g < 80;
+  };
+  /** 叠加视频当前帧中心的 RGB（画到 2D 画布上读） */
+  const layerPixel = () =>
+    layer.evaluate((el) => {
+      if (!(el instanceof HTMLVideoElement) || el.videoWidth === 0) return [0, 0, 0];
+      const c = document.createElement('canvas');
+      c.width = el.videoWidth;
+      c.height = el.videoHeight;
+      const ctx = c.getContext('2d');
+      if (!ctx) return [0, 0, 0];
+      ctx.drawImage(el, 0, 0);
+      return [...ctx.getImageData(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1).data.slice(0, 3)];
+    });
+  await seekExact(page, 0.5);
+  await expect.poll(visible).toBe('hidden');
+  // 没轮到叠加片段：看到的是主轨（合成画布上是红的）
+  await expect.poll(async () => near(await glPixel(page, 0.5, 0.5), 'red')).toBe(true);
+  await seekExact(page, overlay.start + 1);
+  await expect.poll(visible).toBe('visible');
+  await expect.poll(() => layer.evaluate((el) => (el instanceof HTMLVideoElement ? el.currentTime : -1))).toBeCloseTo(1, 1);
+  // 叠加片段的画面是蓝的，铺满预览画布并排在合成画布之后（盖在主轨上面）
+  await expect.poll(async () => near(await layerPixel(), 'blue')).toBe(true);
+  const canvasBox = await page.getByTestId('video-canvas').boundingBox();
+  const layerBox = await layer.boundingBox();
+  expect(layerBox).toEqual(canvasBox);
+  expect(await layer.evaluate((el) => !!(el.compareDocumentPosition(document.querySelector('[data-testid="video-gl"]') ?? el) & Node.DOCUMENT_POSITION_PRECEDING))).toBe(true);
+  await page.screenshot({ path: join(screens, 'video-14-multitrack-overlay.png') });
+  await seekExact(page, overlay.start + 2.5);
+  await expect.poll(visible).toBe('hidden');
+  await expect.poll(async () => near(await glPixel(page, 0.5, 0.5), 'red')).toBe(true);
+  await page.screenshot({ path: join(screens, 'video-15-multitrack-after-overlay.png') });
+
+  // 5) 主轨的 green 往上拖一行：变成叠加片段，主轨只剩 red、成片变短；再拖回主轨那一行：回到主轨末尾
+  await dragByXY(page, clipBlock(page, 'green.mp4'), 0, -VIDEO_PITCH);
+  await expect.poll(() => readProject(ws, rel).video.map((c) => c.id), { timeout: 10_000 }).toEqual(['v1']);
+  await waitSaved(page);
+  expect(readProject(ws, rel).overlays.map((c) => [c.id, c.track])).toEqual([[overlay.id, 0], ['v2', 0]]);
+  await expect(row('overlay', 0).getByRole('button', { name: 'green.mp4', exact: true })).toBeVisible();
+  await expect(inspector(page).getByText('叠加视频', { exact: true })).toBeVisible();
+  await dragByXY(page, clipBlock(page, 'green.mp4'), 0, VIDEO_PITCH);
+  await expect.poll(() => readProject(ws, rel).video.map((c) => c.id), { timeout: 10_000 }).toEqual(['v1', 'v2']);
+  await waitSaved(page);
+  expect(readProject(ws, rel).overlays.map((c) => c.id)).toEqual([overlay.id]);
+  await expect(row('video', 0).getByRole('button', { name: 'green.mp4', exact: true })).toBeVisible();
+
+  // 6) 导出：成片仍是主轨的时长；叠加片段的时间段里是它的画面（蓝），前后是主轨（红 / 绿）
+  await editor(page).getByRole('button', { name: '导出', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: '开始导出' }).click();
+  await expect(dialog.getByText('导出完成')).toBeVisible({ timeout: 120_000 });
+  const outputs = exportsOf(ws);
+  expect(outputs).toHaveLength(1);
+  const out = join(ws, 'exports', outputs[0]);
+  const info = ffprobe(out);
+  expect(Math.abs(Number(info.format.duration) - (dRed + dGreen))).toBeLessThanOrEqual(0.3);
+  const outH = info.streams.find((s) => s.codec_type === 'video')?.height ?? H;
+  const outW = Math.round((outH * W) / H);
+  const center: Array<[number, number]> = [[0.5, 0.5]];
+  const at = (t: number) => exportedPixels(out, t, outW, outH, center)[0];
+  const isRed = ([r, g, b]: number[]) => r > 180 && g < 80 && b < 80;
+  const isBlue = ([r, g, b]: number[]) => b > 180 && r < 80 && g < 80;
+  const isGreen = ([r, g, b]: number[]) => g > 180 && r < 80 && b < 80;
+  expect(isRed(at(0.5))).toBe(true);
+  expect(isBlue(at(overlay.start + 1))).toBe(true);
+  expect(isRed(at(overlay.start + 2.5))).toBe(true);
+  expect(isGreen(at(dRed + 1))).toBe(true);
   await app.close();
 });

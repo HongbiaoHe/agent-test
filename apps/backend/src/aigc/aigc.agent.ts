@@ -291,6 +291,19 @@ export function audioReferenceIssues(
   return [];
 }
 
+/**
+ * 画布上的音频生成节点：参考素材取自入边，不能像对话工具那样拒绝混传（audioReferenceIssues），
+ * 所以按同一条上游约束自动取舍——会带上参考音频（usedAudio > 0）时不带参考图，否则按模型的图片上限。
+ * 非音频任务不受影响。
+ */
+export function audioImageLimit(
+  type: string,
+  usedAudio: number,
+  model: { image_input_number: number },
+): number {
+  return type === 'audio' && usedAudio > 0 ? 0 : model.image_input_number;
+}
+
 function ruleHits(rule: AigcConstraint, current: Record<string, string>) {
   return Object.entries(rule.when).every(([dim, values]) => {
     const v = current[dim];

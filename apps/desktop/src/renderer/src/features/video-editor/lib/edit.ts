@@ -2,7 +2,7 @@
  * 工程编辑（纯函数，返回新工程，不改入参）：检查器里的每个字段改动都经这里夹到 schema 允许的范围内，
  * 保证自动保存写回的工程总能通过 host 侧的 parseProject。
  */
-import type { AudioClip, ImageClip, SubtitleCue, TrackClip, VideoClip, VideoProject } from '@agent-test/video-schema';
+import type { AudioClip, ImageClip, OverlayClip, SubtitleCue, TrackClip, VideoClip, VideoProject } from '@agent-test/video-schema';
 import type { VideoMediaProbe } from '../../../../../shared/rpc';
 import { setTransition } from './transition-edit';
 
@@ -19,7 +19,10 @@ export const MAX_IMAGE_DURATION = 600;
 
 /** 选中的对象（检查器显示它的字段） */
 export type Selection =
+  /** 视频主轨上的片段 */
   | { kind: 'video'; id: string }
+  /** 视频叠加轨上的片段 */
+  | { kind: 'overlay'; id: string }
   | { kind: 'audio'; id: string }
   | { kind: 'cue'; id: string }
   /** 视频轨接缝上的转场：id 是转场挂着的那段（接缝前一段）的 id */
@@ -34,8 +37,11 @@ export function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-/** 视频片段的入点出点：0 ≤ in < out ≤ 素材时长，至少留 MIN_SPAN；改哪个就以哪个为准挤另一个 */
-export function trimVideoClip(clip: VideoClip, patch: { inPoint?: number; outPoint?: number }): VideoClip {
+/** 视频片段（主轨或叠加轨）的入点出点：0 ≤ in < out ≤ 素材时长，至少留 MIN_SPAN；改哪个就以哪个为准挤另一个 */
+export function trimVideoClip<T extends Pick<VideoClip, 'inPoint' | 'outPoint' | 'sourceDuration'>>(
+  clip: T,
+  patch: { inPoint?: number; outPoint?: number },
+): T {
   const span = Math.min(MIN_SPAN, clip.sourceDuration);
   let inPoint = clip.inPoint;
   let outPoint = clip.outPoint;
@@ -111,6 +117,10 @@ export function updateTrackClip(project: VideoProject, id: string, fn: (c: Track
   return { ...project, video: project.video.map((c) => (c.id === id ? fn(c) : c)) };
 }
 
+export function updateOverlayClip(project: VideoProject, id: string, fn: (c: OverlayClip) => OverlayClip): VideoProject {
+  return { ...project, overlays: project.overlays.map((c) => (c.id === id ? fn(c) : c)) };
+}
+
 export function updateAudioClip(project: VideoProject, id: string, fn: (c: AudioClip) => AudioClip): VideoProject {
   return { ...project, audio: project.audio.map((c) => (c.id === id ? fn(c) : c)) };
 }
@@ -132,6 +142,7 @@ export function moveTrackClip(project: VideoProject, id: string, delta: -1 | 1):
 export function removeSelection(project: VideoProject, sel: Selection): VideoProject {
   if (!sel) return project;
   if (sel.kind === 'video') return { ...project, video: project.video.filter((c) => c.id !== sel.id) };
+  if (sel.kind === 'overlay') return { ...project, overlays: project.overlays.filter((c) => c.id !== sel.id) };
   if (sel.kind === 'transition') return setTransition(project, sel.id, null);
   if (sel.kind === 'audio') return { ...project, audio: project.audio.filter((c) => c.id !== sel.id) };
   return { ...project, subtitles: { ...project.subtitles, cues: project.subtitles.cues.filter((c) => c.id !== sel.id) } };
@@ -145,28 +156,36 @@ export function addCueAt(project: VideoProject, t: number, text: string, id = ne
   return { project: { ...project, subtitles: { ...project.subtitles, cues } }, id };
 }
 
+/** 导入的目标：visual = 视频主轨末尾；overlay = 视频叠加轨；audio = 音频轨 */
+export type ImportTarget = 'visual' | 'overlay' | 'audio';
+
 /**
- * 这个探测结果能不能加进目标轨：视频 / 图片进视频轨；音频（及带音轨的视频，当背景音乐用）进音频轨；
+ * 这个探测结果能不能加进目标轨：视频 / 图片进视频主轨或叠加轨；音频（及带音轨的视频，当背景音乐用）进音频轨；
  * 探测不出时长的视频 / 音频不能用。
  */
-export function isImportable(p: VideoMediaProbe, target: 'visual' | 'audio'): boolean {
+export function isImportable(p: VideoMediaProbe, target: ImportTarget): boolean {
   const timed = p.duration !== null && p.duration > 0;
-  if (target === 'visual') return p.kind === 'image' || (p.kind === 'video' && timed);
+  if (target !== 'audio') return p.kind === 'image' || (p.kind === 'video' && timed);
   return timed && (p.kind === 'audio' || (p.kind === 'video' && p.hasAudio));
 }
 
 /**
- * 把 video.importFiles 的探测结果组装成片段加进工程：视频 / 图片追加到视频轨末尾（缺尺寸的按画布尺寸），
- * 音频加到音频轨、起点 0。不能用的（见 isImportable）跳过，返回新工程与跳过的个数。
+ * 把 video.importFiles 的探测结果组装成片段加进工程：视频 / 图片追加到视频主轨末尾（缺尺寸的按画布尺寸），
+ * 或放进叠加轨、起点 at（一次导入多个时一个接一个）；音频加到音频轨、起点 0。
+ * 叠加片段与音频先都放第 0 轨：和已有片段重叠的，由 normalizeTracks（每次编辑后都会跑）挪到空着的轨。
+ * 不能用的（见 isImportable）跳过，返回新工程与跳过的个数。
  */
 export function addImportedMedia(
   project: VideoProject,
   probes: readonly VideoMediaProbe[],
-  target: 'visual' | 'audio',
+  target: ImportTarget,
   makeId: (prefix: string) => string = newId,
+  at = 0,
 ): { project: VideoProject; skipped: number } {
   const video: TrackClip[] = [...project.video];
+  const overlays: OverlayClip[] = [...project.overlays];
   const audio: AudioClip[] = [...project.audio];
+  let overlayStart = round3(Math.max(0, at));
   let skipped = 0;
   for (const p of probes) {
     if (!isImportable(p, target)) {
@@ -176,11 +195,13 @@ export function addImportedMedia(
     const width = p.width ?? project.canvas.width;
     const height = p.height ?? project.canvas.height;
     const duration = p.duration ?? 0;
+    const clipId = target === 'audio' ? '' : makeId(target === 'overlay' ? 'overlay' : 'clip');
     if (target === 'audio') {
       audio.push({
         id: makeId('audio'),
         src: p.path,
         role: 'music',
+        track: 0,
         sourceDuration: duration,
         start: 0,
         inPoint: 0,
@@ -190,11 +211,16 @@ export function addImportedMedia(
         fadeOut: 0,
       });
     } else if (p.kind === 'image') {
-      const clip: ImageClip = { id: makeId('clip'), type: 'image', src: p.path, duration: DEFAULT_IMAGE_DURATION, width, height };
-      video.push(clip);
+      const clip: ImageClip = { id: clipId, type: 'image', src: p.path, duration: DEFAULT_IMAGE_DURATION, width, height };
+      if (target === 'overlay') {
+        overlays.push({ ...clip, start: overlayStart, track: 0 });
+        overlayStart = round3(overlayStart + clip.duration);
+      } else {
+        video.push(clip);
+      }
     } else {
       const clip: VideoClip = {
-        id: makeId('clip'),
+        id: clipId,
         type: 'video',
         src: p.path,
         sourceDuration: duration,
@@ -204,8 +230,13 @@ export function addImportedMedia(
         width,
         height,
       };
-      video.push(clip);
+      if (target === 'overlay') {
+        overlays.push({ ...clip, start: overlayStart, track: 0 });
+        overlayStart = round3(overlayStart + duration);
+      } else {
+        video.push(clip);
+      }
     }
   }
-  return { project: { ...project, video, audio }, skipped };
+  return { project: { ...project, video, overlays, audio }, skipped };
 }

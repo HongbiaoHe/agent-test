@@ -27,6 +27,7 @@ function project(transitions: Array<VideoProject['video'][number]['transition']>
       { id: 'i1', type: 'image', src: 'b.png', duration: 2, width: 320, height: 240, transition: transitions[1] },
       { id: 'v2', type: 'video', src: 'c.mp4', sourceDuration: 4, inPoint: 0, outPoint: 4, volume: 1, width: 320, height: 240, transition: transitions[2] },
     ],
+    overlays: [],
     audio: [],
     subtitles: { style: 'bottom-outline', cues: [] },
   };

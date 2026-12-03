@@ -133,6 +133,48 @@ describe('check_video_project', () => {
     expect(out.warnings.map((w) => w.code)).toContain('silence');
   }, 60_000);
 
+  it('叠加轨与并行的音频：叠加片段带起点与轨道号；时间重叠的音频、叠加片段自动分到不同的轨；检查能读到叠加素材', async () => {
+    const res = await create({
+      name: '多轨',
+      clips: [{ path: files.clipA }],
+      overlays: [
+        { path: files.clipB, start: 0.5, outPoint: 1, volume: 0 },
+        // 与上一段时间重叠、都没指定轨：自动换到第 1 条叠加轨
+        { path: files.logo, start: 0.8, duration: 1 },
+        // 超出成片（3 秒）
+        { path: files.logo, start: 2.5, duration: 2, track: 0 },
+      ],
+      audio: [
+        { path: files.music, start: 0, outPoint: 3 },
+        { path: files.music, start: 1, outPoint: 2, role: 'voice' },
+      ],
+    });
+    expect(res).toMatchObject({ duration: 3, videoClips: 1, overlayClips: 3, audioClips: 2 });
+    expect(res.warnings).toEqual(['overlays[2] 超出成片时长（3s），超出部分导出时截掉']);
+    const saved = parseProject(JSON.parse(await readFile(join(ws, String(res.path)), 'utf8')));
+    if (!saved.ok) throw new Error(saved.issues.join('\n'));
+    const p = saved.project;
+    expect(p.overlays.map((o) => [o.id, o.type, o.start, o.track])).toEqual([
+      ['o1', 'video', 0.5, 0],
+      ['o2', 'image', 0.8, 1],
+      ['o3', 'image', 2.5, 0],
+    ]);
+    expect(p.overlays[0]).toMatchObject({ inPoint: 0, outPoint: 1, volume: 0, width: 640, height: 360 });
+    expect(p.audio.map((a) => a.track)).toEqual([0, 1]);
+
+    const check = checkVideoProjectTool({ workspaceDir: ws, binaries: ffmpegBinaries });
+    const out = z
+      .object({ ok: z.boolean(), missing: z.array(z.string()), warnings: z.array(z.object({ code: z.string() })) })
+      .parse(json(await check.invoke({ path: String(res.path) })));
+    expect(out).toMatchObject({ ok: true, missing: [] });
+    expect(out.warnings.map((w) => w.code)).toContain('overlay_out_of_range');
+  }, 60_000);
+
+  it('叠加轨不收纯音频；素材不存在照常报错', async () => {
+    const res = await create({ name: 'bad', clips: [{ path: files.clipA }], overlays: [{ path: files.music, start: 0 }] });
+    expect(String(res.error)).toContain('overlays[0]');
+  });
+
   it('配音 role 写进工程', async () => {
     const res = await create({ name: 'role', clips: [{ path: files.clipA }], audio: [{ path: files.music, start: 0, role: 'voice' }] });
     const saved = parseProject(JSON.parse(await readFile(join(ws, String(res.path)), 'utf8')));

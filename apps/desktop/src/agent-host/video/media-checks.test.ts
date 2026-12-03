@@ -66,6 +66,7 @@ function project(patch: Partial<VideoProject>): VideoProject {
     name: 't',
     canvas: { width: 320, height: 240, fps: 30 },
     video: [],
+    overlays: [],
     audio: [],
     subtitles: { style: 'bottom-outline', cues: [] },
     ...patch,
@@ -130,9 +131,10 @@ describe('runMediaChecks（真跑 ffmpeg）', () => {
   it('配音被音乐盖住；整体响度偏离目标', async () => {
     const p = project({
       video: [{ id: 'v1', type: 'video', src: files.mute, sourceDuration: 3, inPoint: 0, outPoint: 3, volume: 1, width: 320, height: 240 }],
+      overlays: [],
       audio: [
-        { id: 'vo', src: files.voice, role: 'voice', sourceDuration: 4, start: 0, inPoint: 0, outPoint: 3, volume: 1, fadeIn: 0, fadeOut: 0 },
-        { id: 'bgm', src: files.music, role: 'music', sourceDuration: 4, start: 0, inPoint: 0, outPoint: 3, volume: 1, fadeIn: 0, fadeOut: 0 },
+        { id: 'vo', src: files.voice, role: 'voice', track: 0, sourceDuration: 4, start: 0, inPoint: 0, outPoint: 3, volume: 1, fadeIn: 0, fadeOut: 0 },
+        { id: 'bgm', src: files.music, role: 'music', track: 0, sourceDuration: 4, start: 0, inPoint: 0, outPoint: 3, volume: 1, fadeIn: 0, fadeOut: 0 },
       ],
     });
     const issues = await runMediaChecks(p, opts({}));

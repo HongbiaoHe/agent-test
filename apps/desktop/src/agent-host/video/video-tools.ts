@@ -5,7 +5,7 @@
  * - check_video_project：只读校验一个工程（schema、缺失素材、总时长）+ 规则检查（warnings：纯计算的
  *   lintProject 与读素材的 media-checks），agent 用文件工具改完工程后自查。
  *
- * 结果形状 `{ path, name, duration, videoClips, audioClips, subtitles, warnings }` 由 renderer 的
+ * 结果形状 `{ path, name, duration, videoClips, overlayClips, audioClips, subtitles, warnings }` 由 renderer 的
  * features/video-editor/lib/tool-result.ts 解析成「打开剪辑器」卡片，字段名不能改。
  * 失败一律返回 `{ error, ... }` 给模型改正，不抛（同 preview_page）。
  */
@@ -24,6 +24,9 @@ import {
   TRANSITION_TYPES,
   type AudioClip,
   type Canvas,
+  clipDuration,
+  MAX_TRACKS,
+  type OverlayClip,
   describeLintIssue,
   lintProject,
   parseProject,
@@ -35,6 +38,7 @@ import {
   type TrackClip,
   VIDEO_PROJECT_VERSION,
   type VideoProject,
+  visualClips,
 } from '@agent-test/video-schema';
 import { z } from 'zod';
 import type { WebApi } from '../web-media/web-api';
@@ -71,18 +75,20 @@ const TRANSITION_GROUP_LABELS: ReadonlyArray<[TransitionGroup, string]> = [
 /** 给模型看的工程格式说明（勾选任一剪辑工具时拼进系统提示） */
 export const VIDEO_PROJECT_PROMPT = `## 视频剪辑工程
 - 用 \`${CREATE_VIDEO_PROJECT_TOOL}\` 把生成的视频 / 图片 / 音频（versionId）或工作区文件（path）拼成剪辑工程，写在 \`${PROJECTS_DIR}/<名字>${PROJECT_FILE_SUFFIX}\`；用户在对话卡片上点「打开剪辑器」即可预览、调整与导出。
-- 工程是 JSON，固定三轨：
-  - \`video\`：视频轨，按数组顺序拼接。视频片段 \`{ id, type:"video", src, sourceDuration, inPoint, outPoint, volume, width, height, transition? }\`（截取 [inPoint, outPoint) 秒，volume 是原声音量 0～2）；图片片段 \`{ id, type:"image", src, duration, width, height, transition? }\`。
-  - \`audio\`：背景音乐 / 配音，可多段、可重叠：\`{ id, src, role, sourceDuration, start, inPoint, outPoint, volume, fadeIn, fadeOut }\`，start 是在成片里的起点（秒）；role 标用途：\`voice\` 配音 / 人声、\`music\` 背景音乐（默认）、\`sfx\` 音效——配音一定要标 voice，检查「人声被音乐盖住」靠它。
+- 工程是 JSON：一条视频主轨 + 任意条叠加轨 + 任意条音频轨 + 字幕：
+  - \`video\`：视频主轨，按数组顺序拼接。视频片段 \`{ id, type:"video", src, sourceDuration, inPoint, outPoint, volume, width, height, transition? }\`（截取 [inPoint, outPoint) 秒，volume 是原声音量 0～2）；图片片段 \`{ id, type:"image", src, duration, width, height, transition? }\`。
+  - \`overlays\`：叠加轨，和主轨并行、盖在主轨画面上（插入镜头、Logo、贴图）。片段与主轨的一样，但没有 transition，多两个字段 \`start\`（在成片里的起点，秒）与 \`track\`（第几条叠加轨，0 紧贴主轨、越大越靠上，最多 ${MAX_TRACKS} 条）。铺满画布：视频等比缩放后补黑边、整幅盖住下层；图片等比缩放，四周与透明处透出下层（Logo / 贴图用带透明通道的 PNG）。叠加视频的原声会和主轨一起混音，不想要就把 volume 设 0。叠加片段不改变成片时长。
+  - \`audio\`：背景音乐 / 配音，可多段、可并行：\`{ id, src, role, track, sourceDuration, start, inPoint, outPoint, volume, fadeIn, fadeOut }\`，start 是在成片里的起点（秒）；track 是第几条音频轨（只决定时间线上画在哪一行，不影响混音）；role 标用途：\`voice\` 配音 / 人声、\`music\` 背景音乐（默认）、\`sfx\` 音效——配音一定要标 voice，检查「人声被音乐盖住」靠它。
   - \`subtitles\`：\`{ style, cues: [{ id, start, end, text }] }\`，style 取 ${SUBTITLE_STYLES.map((s) => `\`${s}\``).join(' / ')}。
-  - \`canvas\`：\`{ width, height, fps }\`；尺寸不同的片段等比缩放后补黑边。成片时长 = 视频轨总长（扣掉转场重叠），超出的音频与字幕导出时截掉。
+  - \`canvas\`：\`{ width, height, fps }\`；尺寸不同的片段等比缩放后补黑边。成片时长 = 视频主轨总长（扣掉转场重叠），超出的叠加片段、音频与字幕导出时截掉。
+  - 同一条轨（同一个 track）上的片段不能在时间上重叠；重叠的会被自动挪到别的轨，不用自己排。
 - 转场：视频轨片段上的 \`transition: { type, duration }\` 表示「这一段 → 下一段」的转场（最后一段上的不生效）。前后两段在 duration 秒内叠在一起播，**成片变短 duration 秒**，下一段及之后的画面整体提前——音频轨与字幕按绝对时间放、不会跟着移动，加转场后要检查它们的时间。duration ${MIN_TRANSITION_SECONDS}～${MAX_TRANSITION_SECONDS} 秒（常用 0.3～1），实际生效最多为前后两段各自时长的一半。
   - 内置 type（${TRANSITION_TYPES.length} 种）：${TRANSITION_GROUP_LABELS.map(([g, label]) => `${label} ${TRANSITION_GROUPS[g].join(' ')}`).join('；')}。
   - 自创转场：\`{ type: "custom", duration, name, expr }\`，expr 是 ffmpeg xfade 的逐像素表达式，对每个像素的每个颜色通道求值，结果就是输出值（0～255）。变量 ${EXPR_VARS.join(' ')}：X/Y 像素坐标（左上为 0）、W/H 画面宽高、A/B 前一段 / 后一段该像素该通道的值（0～255）、**P 是进度：转场开始时 1、结束时 0**、PLANE 通道（0=G 1=B 2=R）。运算 + - * / ^ 与括号，函数 sin cos tan asin acos atan atan2 exp log sqrt abs floor ceil trunc round min max pow hypot mod clip(x,lo,hi) between(x,lo,hi) gt gte lt lte eq not if(cond,a[,b]) ifnot，常量 PI E PHI；**没有 < > 运算符**（用 gt/lt），不支持 st/ld/random 与 ; 。
     例：从中心菱形展开 \`if(lt(abs(X-W/2)/W+abs(Y-H/2)/H,1-P),B,A)\`；波浪擦除 \`if(gt(X/W+0.05*sin(Y/H*PI*6),P*1.2-0.1),B,A)\`；同时闪白 \`clip(A*P+B*(1-P)+255*sin(PI*(1-P))*0.6,0,255)\`。
     用户想要某种效果而内置里没有时，自己写一个 custom 转场；写完调用 \`${CHECK_VIDEO_PROJECT_TOOL}\`，表达式不合法会在 issues 里报出来。
 - src 一律是工作区相对路径。小改动（调出入点、改字幕、换顺序、调音量）可以直接用文件工具改 JSON；id 全局唯一，出点不能超过 sourceDuration。
-- 每次建好或改完工程都必须调用 \`${CHECK_VIDEO_PROJECT_TOOL}\` 自查：\`issues\` / \`missing\` 是硬错误必须修；\`warnings\` 是规则检查发现的问题（字幕超时长 / 重叠 / 过长 / 太快、黑边、发糊、片段过短、音频超出、黑场、静音、响度、人声被音乐盖住），对错明确，**直接修掉再查一次**，不必问用户；确实是有意为之的（如片尾特意留白）在回复里说明。
+- 每次建好或改完工程都必须调用 \`${CHECK_VIDEO_PROJECT_TOOL}\` 自查：\`issues\` / \`missing\` 是硬错误必须修；\`warnings\` 是规则检查发现的问题（字幕超时长 / 重叠 / 过长 / 太快、黑边、发糊、片段过短、音频或叠加片段超出、黑场、静音、响度、人声被音乐盖住），对错明确，**直接修掉再查一次**，不必问用户；确实是有意为之的（如片尾特意留白）在回复里说明。
 - 你没有导出工具：需要成片时，提醒用户在剪辑器里点「导出」（产物在 exports/ 目录）。`;
 
 const refFields = {
@@ -119,7 +125,28 @@ const createSchema = z.object({
     )
     .min(1)
     .max(100)
-    .describe('视频轨：按顺序首尾相接的视频 / 图片片段'),
+    .describe('视频主轨：按顺序首尾相接的视频 / 图片片段'),
+  overlays: z
+    .array(
+      z.object({
+        ...refFields,
+        start: z.number().min(0).describe('在成片里的起点（秒）'),
+        inPoint: z.number().min(0).optional().describe('视频片段：入点（秒），默认 0'),
+        outPoint: z.number().min(0).optional().describe('视频片段：出点（秒），默认素材结尾'),
+        duration: z.number().min(0).max(600).optional().describe(`图片片段：显示秒数，默认 ${DEFAULT_IMAGE_SECONDS}`),
+        volume: z.number().min(0).max(2).optional().describe('视频片段原声音量 0～2，默认 1；只要画面不要声音就填 0'),
+        track: z
+          .number()
+          .int()
+          .min(0)
+          .max(MAX_TRACKS - 1)
+          .optional()
+          .describe('第几条叠加轨：0 紧贴主轨（默认），越大越靠上、盖住更小的；同一条轨上时间重叠的会自动换轨'),
+      }),
+    )
+    .max(50)
+    .optional()
+    .describe('叠加轨：和主轨并行、盖在主轨画面上的视频 / 图片（插入镜头、Logo、贴图），不改变成片时长'),
   audio: z
     .array(
       z.object({
@@ -206,7 +233,7 @@ async function syncVersions(opts: VideoToolOptions, versionIds: string[]): Promi
 
 /** 解析所有素材引用 → 规范化的工作区相对路径 + ffprobe 信息 */
 async function resolveRefs(opts: VideoToolOptions, args: CreateArgs) {
-  const refs: Ref[] = [...args.clips, ...(args.audio ?? [])];
+  const refs: Ref[] = [...args.clips, ...(args.overlays ?? []), ...(args.audio ?? [])];
   for (const r of refs) {
     if (!r.versionId === !r.path) throw new ToolInputError('每段素材必须且只能给 versionId 或 path 之一');
   }
@@ -270,6 +297,33 @@ async function createProject(opts: VideoToolOptions, args: CreateArgs) {
   }
   const total = projectDuration({ video });
 
+  const overlays: OverlayClip[] = [];
+  for (const [i, o] of (args.overlays ?? []).entries()) {
+    const { src, info } = await resolveRef(o);
+    const placement = { id: `o${i + 1}`, src, start: o.start, track: o.track ?? 0, width: info.width ?? 0, height: info.height ?? 0 };
+    const versionId = o.versionId ? { versionId: o.versionId } : {};
+    let clip: OverlayClip;
+    if (info.kind === 'image') {
+      clip = { ...placement, type: 'image', duration: o.duration || DEFAULT_IMAGE_SECONDS, ...versionId };
+    } else {
+      if (info.kind !== 'video' || info.duration === null) {
+        throw new ToolInputError(`overlays[${i}]（${src}）不是视频或图片；纯音频请放进 audio`);
+      }
+      const sourceDuration = info.duration;
+      let outPoint = o.outPoint ?? sourceDuration;
+      if (outPoint > sourceDuration) {
+        warnings.push(`overlays[${i}] 的出点 ${outPoint}s 超过素材时长，已截到 ${round3(sourceDuration)}s`);
+        outPoint = sourceDuration;
+      }
+      const inPoint = o.inPoint ?? 0;
+      if (inPoint >= outPoint) throw new ToolInputError(`overlays[${i}] 的入点必须小于出点（素材时长 ${round3(sourceDuration)}s）`);
+      clip = { ...placement, type: 'video', sourceDuration, inPoint, outPoint, volume: o.volume ?? 1, ...versionId };
+    }
+    if (clip.start >= total) warnings.push(`overlays[${i}] 的起点 ${clip.start}s 在成片（${round3(total)}s）之后，导出时看不到`);
+    else if (clip.start + clipDuration(clip) > total + 1e-6) warnings.push(`overlays[${i}] 超出成片时长（${round3(total)}s），超出部分导出时截掉`);
+    overlays.push(clip);
+  }
+
   const audio: AudioClip[] = [];
   for (const [i, a] of (args.audio ?? []).entries()) {
     const { src, info } = await resolveRef(a);
@@ -293,7 +347,8 @@ async function createProject(opts: VideoToolOptions, args: CreateArgs) {
     }
     if (a.start >= total) warnings.push(`audio[${i}] 的起点 ${a.start}s 在成片（${round3(total)}s）之后，导出时听不到`);
     const versionId = a.versionId ? { versionId: a.versionId } : {};
-    audio.push({ id: `a${i + 1}`, src, role: a.role ?? 'music', sourceDuration, start: a.start, inPoint, outPoint, volume: a.volume ?? 1, fadeIn, fadeOut, ...versionId });
+    // 轨道号先都放第 0 轨：parseProject 会把时间重叠的自动分到不同的轨
+    audio.push({ id: `a${i + 1}`, src, role: a.role ?? 'music', track: 0, sourceDuration, start: a.start, inPoint, outPoint, volume: a.volume ?? 1, fadeIn, fadeOut, ...versionId });
   }
 
   const cues: SubtitleCue[] = [];
@@ -310,6 +365,7 @@ async function createProject(opts: VideoToolOptions, args: CreateArgs) {
     name: args.name,
     canvas,
     video,
+    overlays,
     audio,
     subtitles: { style: args.subtitleStyle ?? 'bottom-outline', cues },
   };
@@ -326,6 +382,7 @@ async function createProject(opts: VideoToolOptions, args: CreateArgs) {
     name: parsed.project.name,
     duration: round3(total),
     videoClips: video.length,
+    overlayClips: overlays.length,
     audioClips: audio.length,
     subtitles: cues.length,
     warnings,
@@ -345,7 +402,7 @@ export function createVideoProjectTool(opts: VideoToolOptions) {
     {
       name: CREATE_VIDEO_PROJECT_TOOL,
       description:
-        '把视频 / 图片 / 音频素材拼成一个可编辑的剪辑工程（视频轨 + 音频轨 + 字幕），写进工作区 videos/ 目录，' +
+        '把视频 / 图片 / 音频素材拼成一个可编辑的剪辑工程（视频主轨 + 叠加轨 + 音频轨 + 字幕），写进工作区 videos/ 目录，' +
         '用户可在剪辑器里预览、微调并导出 mp4。素材可以是本会话生成的产物（versionId，会先下载进 media/）或工作区文件（path）。' +
         '时长与尺寸会自动读取，不必提供。用户想把多段生成结果剪成一条片子、加背景音乐或字幕时使用。',
       schema: createSchema,
@@ -388,7 +445,7 @@ export async function checkProject(opts: CheckOptions, path: string) {
       const { ffmpeg, ffprobe } = opts.binaries();
       const absBySrc = new Map<string, string>();
       const audioBySrc = new Map<string, boolean>();
-      for (const clip of project.video) {
+      for (const clip of visualClips(project)) {
         if (absBySrc.has(clip.src)) continue;
         const abs = await resolveExisting(workspaceDir, clip.src);
         absBySrc.set(clip.src, abs);

@@ -53,7 +53,10 @@ export function useConversation(conversationId: string | null) {
     setLiveEvents([]);
     setTokens(query.data?.totalTokens ?? 0);
   }
-  const [syncedStatus, setSyncedStatus] = useState(serverStatus);
+  // 运行态跟着服务端状态走。初值用一个「还没同步过」的哨兵（null）而不是当前的 serverStatus：
+  // 切回一个运行中的会话时，缓存里的状态可能已经是 running——拿它当初值的话，下面的比较永远相等，
+  // pending 停在 false，界面看起来像空闲（没有「停止」、输入框像可以新发），而 agent 其实还在跑。
+  const [syncedStatus, setSyncedStatus] = useState<typeof serverStatus | null>(null);
   if (syncedStatus !== serverStatus) {
     setSyncedStatus(serverStatus);
     setPending(serverStatus === "running");

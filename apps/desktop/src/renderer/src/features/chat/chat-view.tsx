@@ -17,15 +17,16 @@ import type { WorkspacePermission } from '../../../../shared/workspace';
 import { attachmentTypeOf } from '@/components/attachments/attachments';
 import { ChatThread } from './components/chat-thread';
 import { ConversationTitleMenu, ConversationToolbarIcons } from './components/conversation-toolbar';
+import { AutoOpenProvider } from './auto-open';
 import { PreviewAutoOpen } from './components/preview-card';
 import { DetailPanel } from './components/detail-panel';
 import { conversationKey, useConversation } from './hooks/use-conversation';
 import { useConversationOutputs } from './lib/conversation-outputs';
 import { findToolItem } from './lib/thread';
 import { FileViewerProvider } from '../viewer/file-viewer';
+import { CREATOR_MODE_ID } from '../../../../shared/modes';
 import { writeModePreference } from '../modes/mode-preference';
 import { useHostStatus, useModelOptions } from '../llm/api';
-import { CanvasAutoOpen } from '../canvas/canvas-auto-open';
 import { CanvasOpenerContext, useOpenCanvas } from '../canvas/open-canvas-context';
 import { ChatSidePanel } from '../side-panel/chat-side-panel';
 import { ConversationDetails } from '../side-panel/conversation-details';
@@ -39,6 +40,7 @@ export function ChatView({
   headerInset,
   onDeleted,
   embedded = false,
+  initialDraft,
 }: {
   id: string;
   /** 账号下至少有一个已启用的模型（host.status.hasModels）；没有时引导去添加 API 连接，不能发送 */
@@ -53,6 +55,8 @@ export function ChatView({
    * 而是盖在对话上（关掉回到对话）
    */
   embedded?: boolean;
+  /** 打开时预填进输入框的文字（不自动发送） */
+  initialDraft?: string;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -168,12 +172,14 @@ export function ChatView({
       onShowSite={embedded ? undefined : side.openSite}
     >
       <PreviewAutoOpen conversationId={id} />
-      {!embedded && <CanvasAutoOpen conversationId={id} onOpen={side.openCanvas} />}
+      {/* 剪辑工程 / 画布的创建工具实时跑完：卡片倒计时 5 秒自动打开，可取消；嵌在画布页里时不自动开（不把正在看的画布换掉） */}
+      <AutoOpenProvider conversationId={id} enabled={!embedded}>
       {/* 剪辑工程卡片、画布卡片、工作区面板经这两个上下文打开：在对话里开到侧栏；嵌在画布页里时沿用外壳的（切整页） */}
       <VideoEditorOpenerContext.Provider value={embedded ? outerVideoOpener : (target) => side.openVideo(target.path)}>
       <CanvasOpenerContext.Provider value={embedded ? outerCanvasOpener : (target) => side.openCanvas(target.canvasId)}>
       <div className="relative flex h-full w-full overflow-clip">
         <ChatThread
+          initialDraft={initialDraft}
           title={title}
           headerInset={headerInset}
           headerTitle={
@@ -277,8 +283,8 @@ export function ChatView({
           onChangeWorkspace={() => void changeWorkspace()}
           modeId={conv?.modeId ?? null}
           onModeChange={(modeId) => {
-            // 记成最近用的模式：之后新建会话默认带上
-            writeModePreference(modeId);
+            // 记成最近用的模式：之后新建会话默认带上。创造模式不记——它是临时来造模式的，新会话不该默认落到它
+            if (modeId !== CREATOR_MODE_ID) writeModePreference(modeId);
             update.mutate({ modeId });
           }}
         />
@@ -311,6 +317,7 @@ export function ChatView({
       </div>
       </CanvasOpenerContext.Provider>
       </VideoEditorOpenerContext.Provider>
+      </AutoOpenProvider>
     </FileViewerProvider>
   );
 }

@@ -5,7 +5,7 @@
  *   fingerprint 记下审片时工程的指纹，工程改过之后标记显示为「可能已过期」。
  */
 import { z } from 'zod';
-import { layoutVideoTrack, PROJECT_FILE_SUFFIX, type VideoProject } from './project';
+import { clipDuration, layoutVideoTrack, PROJECT_FILE_SUFFIX, type VideoProject } from './project';
 import type { LintTargetKind } from './lint';
 
 export const REVIEW_SEVERITIES = ['high', 'medium', 'low'] as const;
@@ -53,7 +53,7 @@ export function reviewPathOf(projectPath: string): string {
 }
 
 export const ReviewTargetSchema = z.object({
-  kind: z.enum(['video', 'audio', 'subtitle']),
+  kind: z.enum(['video', 'overlay', 'audio', 'subtitle']),
   id: z.string(),
 });
 export type ReviewTarget = { kind: LintTargetKind; id: string };
@@ -84,9 +84,17 @@ function stableStringify(v: unknown): string {
   return JSON.stringify(v);
 }
 
-/** 工程指纹（FNV-1a 32 位，十六进制）：只用来判断「审片之后工程改没改过」 */
+/**
+ * 工程指纹（FNV-1a 32 位，十六进制）：只用来判断「审片之后工程改没改过」。
+ * 不算进去的：音频的轨道号（只影响时间线上画在哪一行，成片不变）；没有叠加片段时的空 overlays
+ * （这样加叠加轨之前审过的工程，指纹不变、标记不会一下全变成过期）。
+ */
 export function projectFingerprint(project: VideoProject): string {
-  const s = stableStringify(project);
+  const s = stableStringify({
+    ...project,
+    audio: project.audio.map(({ track: _track, ...rest }) => rest),
+    overlays: project.overlays.length ? project.overlays : undefined,
+  });
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
@@ -103,6 +111,7 @@ export function reviewTargets(project: VideoProject, start: number, end: number)
   const hit = (a: number, b: number) => a < e && b > s;
   const out: ReviewTarget[] = [];
   for (const l of layoutVideoTrack(project)) if (hit(l.start, l.end)) out.push({ kind: 'video', id: l.clip.id });
+  for (const o of project.overlays) if (hit(o.start, o.start + clipDuration(o))) out.push({ kind: 'overlay', id: o.id });
   for (const c of project.subtitles.cues) if (hit(c.start, c.end)) out.push({ kind: 'subtitle', id: c.id });
   for (const a of project.audio) {
     if (hit(a.start, a.start + (a.outPoint - a.inPoint))) out.push({ kind: 'audio', id: a.id });
@@ -118,6 +127,12 @@ export function reviewOutline(project: VideoProject): string {
   for (const l of layoutVideoTrack(project)) {
     const tr = l.transitionOut > 0 && l.clip.transition ? `，接下一段用转场 ${l.clip.transition.name ?? l.clip.transition.type} ${t2(l.transitionOut)}s` : '';
     lines.push(`- ${l.clip.id} ${l.clip.type === 'image' ? '图片' : '视频'} ${t2(l.start)}s–${t2(l.end)}s${tr}`);
+  }
+  if (project.overlays.length) {
+    lines.push('叠加轨（与主轨并行、盖在主轨画面上；轨号越大越靠上）：');
+    for (const o of project.overlays) {
+      lines.push(`- ${o.id} ${o.type === 'image' ? '图片' : '视频'} 第 ${o.track + 1} 轨 ${t2(o.start)}s–${t2(o.start + clipDuration(o))}s`);
+    }
   }
   if (project.audio.length) {
     lines.push('音频轨：');

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Eye, Loader2, Pencil, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -25,13 +25,18 @@ import {
   type GeneralModeView,
   getGeneralMode,
   listModes,
+  type ModePreview,
   MODES_QUERY_KEY,
+  previewCreatorMode,
 } from '@/lib/api';
+import { CREATOR_MODE_ID } from '../../../../../shared/modes';
 import { modelIdOfRef } from '../../llm/model-options';
+import { useOpenModeChat } from '../open-mode-chat-context';
+import { PromptPreviewDialog } from './prompt-preview-dialog';
 
 /**
- * 模式列表：最上方固定「通用」卡片（只能编辑，不能删除），下面是用户模式：名称 + 工具 / 连接器 / 技能计数 +
- * 默认模型；编辑 / 删除（确认后使用它的会话回到通用）
+ * 模式列表：最上方固定「通用」卡片（只能编辑，不能删除）与「创造模式」卡片（内置，只能看提示词），
+ * 下面是用户模式：名称 + 工具 / 连接器 / 技能计数 + 默认模型；让 AI 修改 / 编辑 / 删除（确认后使用它的会话回到通用）
  */
 export function ModeList({
   onEdit,
@@ -43,6 +48,7 @@ export function ModeList({
   return (
     <div className="space-y-3">
       <GeneralModeCard onEdit={onEditGeneral} />
+      <CreatorModeCard />
       <UserModes onEdit={onEdit} />
     </div>
   );
@@ -93,9 +99,53 @@ function GeneralModeCard({ onEdit }: { onEdit: (general: GeneralModeView) => voi
   );
 }
 
+/** 创造模式：内置、完全固定——不能编辑 / 删除 / 复制，只能查看它的最终提示词 */
+function CreatorModeCard() {
+  const { t } = useTranslation();
+  const [preview, setPreview] = useState<ModePreview | null>(null);
+  const load = useMutation({
+    mutationFn: previewCreatorMode,
+    onSuccess: setPreview,
+    onError: (e) => toast.error(e.message),
+  });
+  return (
+    <Card data-testid="creator-mode-card">
+      <CardContent className="flex items-start justify-between gap-4 py-4">
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate text-sm font-semibold">{t('settings.modes.creator.name')}</span>
+            <Badge variant="secondary">{t('settings.modes.creator.builtin')}</Badge>
+          </div>
+          <p className="text-xs text-muted-foreground">{t('settings.modes.creator.description')}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t('settings.modes.creator.viewPrompt')}
+                  disabled={load.isPending}
+                  onClick={() => load.mutate()}
+                />
+              }
+            >
+              {load.isPending ? <Loader2 className="animate-spin" /> : <Eye />}
+            </TooltipTrigger>
+            <TooltipContent>{t('settings.modes.creator.viewPrompt')}</TooltipContent>
+          </Tooltip>
+        </div>
+      </CardContent>
+      <PromptPreviewDialog preview={preview} onClose={() => setPreview(null)} />
+    </Card>
+  );
+}
+
 function UserModes({ onEdit }: { onEdit: (mode: AgentMode) => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const openModeChat = useOpenModeChat();
   const [deleting, setDeleting] = useState<AgentMode | null>(null);
   const query = useQuery({ queryKey: MODES_QUERY_KEY, queryFn: listModes });
   const del = useMutation({
@@ -158,6 +208,28 @@ function UserModes({ onEdit }: { onEdit: (mode: AgentMode) => void }) {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              {openModeChat && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t('settings.modes.creator.editWithAi')}
+                        onClick={() =>
+                          openModeChat({
+                            modeId: CREATOR_MODE_ID,
+                            draft: t('settings.modes.creator.editDraft', { name: m.name }),
+                          })
+                        }
+                      />
+                    }
+                  >
+                    <Sparkles />
+                  </TooltipTrigger>
+                  <TooltipContent>{t('settings.modes.creator.editWithAi')}</TooltipContent>
+                </Tooltip>
+              )}
               <Tooltip>
                 <TooltipTrigger
                   render={<Button variant="ghost" size="icon-sm" aria-label={t('common.edit')} onClick={() => onEdit(m)} />}

@@ -40,6 +40,9 @@ import type { McpStore } from '../mcp/mcp-store';
 import { hostI18n } from '../i18n';
 import type { BackgroundService } from '../background/background-service';
 import type { LlmStore } from '../llm/llm-store';
+import { CREATOR_MODE_ID, SAVE_MODE_TOOL } from '../../shared/modes';
+import { findMode } from '../modes/creator-mode';
+import { createCreatorTools } from '../modes/creator-tools';
 import type { ModeStore } from '../modes/mode-store';
 import type { PendingStore } from '../pending/pending-store';
 import { parseSkillSource, skillsAddArgs } from '../skills/github-install';
@@ -93,6 +96,8 @@ export interface RunDeps {
   listChanged: () => void;
   /** 技能库变了（save_skill / /skills add）：刷新技能页与 / 补全 */
   skillsChanged?: () => void;
+  /** 模式变了（创造模式里的 save_mode）：刷新模式列表与切换器 */
+  modesChanged?: () => void;
   /** 登录了 Web 账号：挂载生图 / 生视频 / 配音工具，附件同时上传为生成素材 */
   webApi?: WebApi | null;
   /** agent 改剪辑工程前存快照（剪辑器的「撤销 agent 修改」）；测试里可不传 */
@@ -476,8 +481,8 @@ export class RunService {
         this.deps.listChanged();
       }
 
-      // ── 按模式装配（core resolveMode 纯函数）：模式被删 → null = 通用模式 ──
-      const mode = conv.modeId ? this.deps.modes.get(conv.modeId) : null;
+      // ── 按模式装配（core resolveMode 纯函数）：模式被删 → null = 通用模式；创造模式是内置配置 ──
+      const mode = findMode(this.deps.modes, conv.modeId);
       const webApi = this.deps.webApi ?? null;
       const env: RuntimeEnvironment = {
         capabilities: desktopCapabilities({ permission: conv.permission, webApi, background: this.background }),
@@ -571,6 +576,24 @@ export class RunService {
         },
         (sid, name, args) => this.deps.mcp.callTool(sid, name, args),
       );
+      // 模式工具只给创造模式：它们不在注册表里，通用模式（取注册表全部）与自建模式（从注册表勾）都拿不到。
+      // 保存模式会改变之后对话里 agent 的行为：任何权限档位都要用户确认
+      if (mode?.id === CREATOR_MODE_ID) {
+        tools.push(
+          ...createCreatorTools({
+            modes: this.deps.modes,
+            tools: () => this.deps.registry.catalog(),
+            capabilities: env.capabilities,
+            connectors: () => this.deps.mcp.list().servers.map(({ id, name }) => ({ id, name })),
+            skills: async () =>
+              (await this.deps.skills.list())
+                .filter((x) => x.enabled)
+                .map(({ name, description }) => ({ name, description })),
+            onSaved: () => this.deps.modesChanged?.(),
+          }),
+        );
+        interruptOn[SAVE_MODE_TOOL] = true;
+      }
       // MCP 卡片上下文随对话变化：每次模型调用前现取（不进静态提示，见 prompts.mcpAppContextBlock）
       const mcpAppContextProvider: DynamicContextProvider = () => {
         const text = mcpAppContextBlock(this.deps.mcp.appContext(conversationId));

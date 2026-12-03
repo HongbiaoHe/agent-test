@@ -270,6 +270,15 @@ export const settings = {
     intro: 'The general mode has every tool, connector and skill. A mode pins a prompt and a set of capabilities for one kind of task, optionally with a default model.',
     newMode: 'New mode',
     duplicateGeneral: 'Duplicate general',
+    createWithAi: 'Create with AI',
+    creator: {
+      name: 'Creator',
+      builtin: 'Built-in',
+      description: 'Design a mode in a chat with AI: it asks what you need, picks tools and skills, writes the prompt, and you confirm before it saves. Only the AI in this mode can create and edit modes.',
+      viewPrompt: 'View prompt',
+      editWithAi: 'Edit with AI',
+      editDraft: 'Edit the mode "{{name}}": ',
+    },
     general: 'General',
     list: {
       loadFailed: 'Failed to load modes',

@@ -12,6 +12,7 @@ import { Separator } from '@/components/ui/separator';
 import { listModes, MODES_QUERY_KEY } from '@/lib/api';
 import { formatTokensCompact } from '@/lib/format-tokens';
 import { currentLocale } from '@/lib/i18n';
+import { CREATOR_MODE_ID } from '../../../../shared/modes';
 import type { ConversationSummary } from '../../../../shared/rpc';
 import type { ConversationOutputs } from '../chat/lib/conversation-outputs';
 import { useModelOptions } from '../llm/api';
@@ -40,7 +41,12 @@ export function ConversationDetails({
   const modelOption = modelRef ? models.data?.find((m) => m.ref === modelRef) : undefined;
   const modelLabel = modelRef ? (modelOption?.displayName ?? modelIdOfRef(modelRef)) : t('chat.info.defaultModel');
   const modeId = conversation?.modeId ?? null;
-  const modeLabel = modeId ? (modes.data?.find((m) => m.id === modeId)?.name ?? modeId) : t('chat.mode.general');
+  const modeLabel =
+    modeId === CREATOR_MODE_ID
+      ? t('chat.mode.creator')
+      : modeId
+        ? (modes.data?.find((m) => m.id === modeId)?.name ?? modeId)
+        : t('chat.mode.general');
   const count = outputCount(conversation, outputs);
   const dir = conversation?.workspaceDir ?? '';
   const slash = dir.replace(/\/+$/, '').lastIndexOf('/');

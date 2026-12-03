@@ -6,6 +6,11 @@ import {
   parseCanvasResult,
   type CanvasCardInfo,
 } from "@/features/canvas/lib/tool-result";
+import {
+  parseSaveModeResult,
+  SAVE_MODE_TOOL,
+  type SaveModeResult,
+} from "@/features/modes/lib/save-mode-result";
 import type { PreviewSpec } from "@/features/viewer/preview-target";
 import {
   parseVideoProjectResult,
@@ -109,6 +114,8 @@ export type ThreadItem =
   | { kind: "video_project"; id: string; info: VideoProjectCardInfo }
   // 画布卡片（桌面端）：create_canvas / open_canvas 成功后在工具 chip 之后追加，「打开画布」进画布视图
   | { kind: "canvas"; id: string; info: CanvasCardInfo }
+  // 模式已保存卡片（桌面端）：创造模式的 save_mode 成功后在工具 chip 之后追加，「用它新建会话」
+  | { kind: "mode_saved"; id: string; callId: string; info: SaveModeResult }
   // MCP App 卡片：MCP 工具结果带 UI 资源时（tool_end.mcpApp）在工具 chip 之后追加，iframe 渲染 App。
   // callId 是对应的 tool call id：App 的 ui/update-model-context 按它归档，去重也按它。
   | { kind: "mcp_app"; id: string; callId: string; app: McpAppArtifact }
@@ -589,6 +596,13 @@ function reduceEvent(input: ThreadState, ev: NormalizedEvent): ThreadState {
       if (typeof name === "string" && CANVAS_CARD_TOOLS.includes(name)) {
         const info = parseCanvasResult(ev.payload?.content);
         if (info) items.push({ kind: "canvas", id: id(), info });
+      }
+      // 保存模式：按 tool call id 去重（历史折叠后 live 又收到同一个 tool_end 时不重复插）
+      if (name === SAVE_MODE_TOOL && typeof callId === "string") {
+        const info = parseSaveModeResult(ev.payload?.content);
+        if (info && !items.some((it) => it.kind === "mode_saved" && it.callId === callId)) {
+          items.push({ kind: "mode_saved", id: id(), callId, info });
+        }
       }
       // MCP 工具：卡片锚点按 tool call id 去重（历史折叠后 live 又收到同一个 tool_end 时不重复插）
       const mcpCallId = typeof callId === "string" ? callId : "";

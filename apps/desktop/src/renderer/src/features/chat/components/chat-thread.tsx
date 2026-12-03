@@ -35,6 +35,7 @@ import { usageModelLabel } from "../../llm/model-options";
 import type { Approval, ThreadItem } from "../lib/thread";
 import { ApprovalPanel } from "./approval-panel";
 import { isAskUserApproval, QuestionPanel } from "./question-panel";
+import { CREATOR_MODE_ID, CREATOR_MODE_SKILLS } from "../../../../../shared/modes";
 import { ModelSwitcher } from "./model-switcher";
 import { ModeSwitcher } from "./mode-switcher";
 import { PendingList } from "./pending-list";
@@ -87,6 +88,7 @@ export function ChatThread({
   onChangeWorkspace,
   modeId,
   onModeChange,
+  initialDraft,
 }: {
   title: string;
   conversationId: string | null;
@@ -150,10 +152,12 @@ export function ChatThread({
   /** 会话模式（null = 通用）；运行中禁切 */
   modeId: string | null;
   onModeChange: (modeId: string | null) => void;
+  /** 打开会话时预填进输入框的文字（如设置页「让 AI 修改」带过来的那句），不自动发送 */
+  initialDraft?: string;
 }) {
   const { t } = useTranslation();
   const [usageOpen, setUsageOpen] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(initialDraft ?? "");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // 输入框附件：本地文件路径，发送时由 agent-host 复制（无上传过程，选中即就绪）
@@ -181,10 +185,11 @@ export function ChatThread({
     staleTime: 5 * 60_000,
   });
   const { data: modes = [] } = useQuery({ queryKey: MODES_QUERY_KEY, queryFn: listModes });
-  // 当前模式只列它勾选的技能（通用模式 / 模式已删 → 全列）；/skills 安装命令不是技能，始终可用
-  const currentMode = modeId ? modes.find((m) => m.id === modeId) : undefined;
-  const commands = currentMode
-    ? allCommands.filter((c) => c.name === "skills" || currentMode.skillNames.includes(c.name))
+  // 当前模式只列它勾选的技能（通用模式 / 模式已删 → 全列；创造模式只有它自带的）；/skills 安装命令不是技能，始终可用
+  const modeSkills =
+    modeId === CREATOR_MODE_ID ? CREATOR_MODE_SKILLS : modes.find((m) => m.id === modeId)?.skillNames;
+  const commands = modeSkills
+    ? allCommands.filter((c) => c.name === "skills" || modeSkills.includes(c.name))
     : allCommands;
 
   // 正在输入命令名（以 / 开头且还没空格）→ 弹补全
