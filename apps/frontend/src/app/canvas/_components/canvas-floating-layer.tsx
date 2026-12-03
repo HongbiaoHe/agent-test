@@ -7,6 +7,8 @@ import {
   FloatingPanel,
   PanelTrigger,
   PanelTriggerRail,
+  type DockSide,
+  type Placement,
 } from "@/components/ui/floating-panel";
 
 import type { useAgentPhaseUi } from "../_hooks/use-agent-phase-ui";
@@ -35,6 +37,7 @@ export function CanvasFloatingLayer({
   chat,
   chatActions,
   dismissRef,
+  onChatSideChange,
 }: {
   /** agent 当前阶段的入口表现（方阵动画 + 文案）；空闲为 null */
   agentUi: ReturnType<typeof useAgentPhaseUi>;
@@ -43,6 +46,8 @@ export function CanvasFloatingLayer({
   chatActions: ReactNode;
   /** 父组件的转调句柄：本组件把最新的 dismissUnpinned 写进去 */
   dismissRef: { current: () => void };
+  /** 对话面板落在画布哪一侧（停靠侧，或浮动时面板中心落在哪一半）：agent 工作光效从这一侧涌入 */
+  onChatSideChange: (side: DockSide) => void;
 }) {
   // 悬浮面板的定位基准：画布区域本身。面板绝对定位在它里面，不再占布局宽度。
   // 存元素而不是 ref：这个容器会随桌面/手机分支整个换掉，用 state 才能让面板的
@@ -53,6 +58,12 @@ export function CanvasFloatingLayer({
   useEffect(() => {
     dismissRef.current = panels.dismissUnpinned;
   }, [dismissRef, panels.dismissUnpinned]);
+
+  // 只在侧别真的变了才通知（拖动对话面板时 placement 会连续变，侧别很少变）
+  const chatSide = chatSideOf(panels.chat.placement, bounds?.clientWidth ?? 0);
+  useEffect(() => {
+    onChatSideChange(chatSide);
+  }, [chatSide, onChatSideChange]);
 
   return (
     <div
@@ -111,4 +122,11 @@ export function CanvasFloatingLayer({
       </FloatingPanel>
     </div>
   );
+}
+
+/** 对话面板在画布的哪一侧：停靠就是停靠侧；浮动时看面板中心落在画布左半还是右半 */
+function chatSideOf(placement: Placement, canvasWidth: number): DockSide {
+  if (placement.mode === "dock") return placement.side;
+  if (canvasWidth <= 0) return "right";
+  return placement.x + placement.width / 2 < canvasWidth / 2 ? "left" : "right";
 }

@@ -5,6 +5,7 @@ import { createCanvasTools as createSharedCanvasTools } from '@agent-test/agent-
 import {
   buildAgentCanvasContext,
   MCP_LOCK_HOLDER_PREFIX,
+  MCP_LOCK_TTL_MS,
   shortNodeId,
 } from '@agent-test/canvas-schema';
 import { createCanvasToolBackend } from '../canvas/canvas.tools';
@@ -51,6 +52,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * MCP 工具背后的画布操作。租户校验都在这里做（工具层拿到的 canvasId 来自模型，不可信）：
  * 读走 assertAccess，写先 acquireRunLock（它自带归属校验，且同时就是隐式锁）。
  */
+/** 本授权在画布运行锁上的持有者 id（续期 / 释放都必须用同一个） */
+function mcpHolderId(p: McpPrincipal): string {
+  return `${MCP_LOCK_HOLDER_PREFIX}${p.grantId}`;
+}
+
 @Injectable()
 export class McpCanvasService {
   constructor(
@@ -84,16 +90,29 @@ export class McpCanvasService {
   }
 
   /**
-   * 隐式运行锁：每次写工具调用都申请 / 续期（holder = mcp:<授权 id>，label = agent 名（如 Claude Code），认不出时用授权名），60 秒没有新写入自动过期。
+   * 隐式运行锁：每次写工具调用都申请 / 续期（holder = mcp:<授权 id>，label = agent 名（如 Claude Code），认不出时用授权名），
+   * MCP_LOCK_TTL_MS（20 秒）没有新写入自动过期；agent 调 release_canvas 则立即释放（见 releaseLock）。
    * 服务端画布 agent 在跑、或别的端持锁 → CANVAS_BUSY。
    */
   async lockForWrite(p: McpPrincipal, canvasId: string): Promise<void> {
     await this.canvas.acquireRunLock(
       canvasId,
       p.tenantId,
-      `${MCP_LOCK_HOLDER_PREFIX}${p.grantId}`,
+      mcpHolderId(p),
       p.agent ?? p.name,
+      MCP_LOCK_TTL_MS,
     );
+  }
+
+  /**
+   * 结束本授权对这块画布的占用（release_canvas）：只放自己持有的锁，别人持锁 / 已过期则什么都不做。
+   * MCP 没有「这一轮做完了」的信号，不主动放的话画布页上「正在编辑」要等锁到期才消失。
+   */
+  releaseLock(
+    p: McpPrincipal,
+    canvasId: string,
+  ): Promise<{ released: boolean }> {
+    return this.canvas.releaseRunLock(canvasId, p.tenantId, mcpHolderId(p));
   }
 
   /** 共享画布工具（agent-core），执行端绑定这块画布与本授权的用户 */

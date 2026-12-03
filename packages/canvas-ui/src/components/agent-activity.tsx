@@ -190,6 +190,8 @@ function fxVars(vars: Record<`--${string}`, string>): React.CSSProperties {
 }
 
 const colorVar = (color: number) => `var(--agent-cursor-${color + 1})`;
+/** 伴色：全屏光环上紧挨着主色的那一色（见 canvas.css 的 --agent-cursor-N-b），描边 / 光晕用主色→伴色过渡 */
+const partnerVar = (color: number) => `var(--agent-cursor-${color + 1}-b)`;
 
 /**
  * 入场：鼠标 + 被拉开的发光方框。挂在节点卡片旁边（同一个 react-flow 节点容器里），铺满卡片的范围；
@@ -202,7 +204,10 @@ export function AgentArrivalFx({ color }: { color: number }) {
       data-testid="agent-arrival"
       data-color={color}
       aria-hidden
-      style={fxVars({ "--agent-fx-color": colorVar(color) })}
+      style={fxVars({
+        "--agent-fx-color": colorVar(color),
+        "--agent-fx-color-b": partnerVar(color),
+      })}
     >
       <div className="canvas-agent-fx__frame" />
       <MousePointer2 className="canvas-agent-fx__cursor" />
@@ -266,6 +271,7 @@ export function AgentWorkFx({
       aria-hidden
       style={fxVars({
         "--agent-fx-color": colorVar(color),
+        "--agent-fx-color-b": partnerVar(color),
         "--p0x": `${p0.x}%`,
         "--p0y": `${p0.y}%`,
         "--p1x": `${p1.x}%`,
@@ -285,5 +291,8 @@ export function AgentWorkFx({
 
 /** 连线光效用的颜色变量（连线组件在 SVG 里，自己画那条发光的线，见 canvas-edges.tsx） */
 export function agentEdgeStyle(fx: AgentEdgeFx): React.CSSProperties {
-  return fxVars({ "--agent-fx-color": colorVar(fx.color) });
+  return fxVars({
+    "--agent-fx-color": colorVar(fx.color),
+    "--agent-fx-color-b": partnerVar(fx.color),
+  });
 }

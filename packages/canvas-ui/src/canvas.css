@@ -24,13 +24,22 @@
   --node-audio: oklch(0.64 0.14 70);
   --node-concat: oklch(0.6 0.13 165);
   /* agent 动作动画的鼠标 / 光效色板（见 components/agent-activity.tsx）：同时在演的几处各取一种。
-     六个色相互相拉开，明度与饱和度对齐，放在一起像一组协作者的光标。 */
-  --agent-cursor-1: oklch(0.64 0.19 42);
-  --agent-cursor-2: oklch(0.6 0.2 292);
-  --agent-cursor-3: oklch(0.62 0.13 190);
-  --agent-cursor-4: oklch(0.6 0.19 255);
-  --agent-cursor-5: oklch(0.63 0.2 350);
-  --agent-cursor-6: oklch(0.63 0.16 145);
+     与全屏工作光效（AgentGlow）同一组颜色：粉、青、紫、珊瑚、蓝、品红——都取自那圈光环上实测出现的色相，
+     没有光环里不出现的绿 / 黄。前三个最先被用到，色相拉得最开。明度与饱和度对齐，放在一起像一组协作者的光标。 */
+  --agent-cursor-1: oklch(0.64 0.21 355);
+  --agent-cursor-2: oklch(0.66 0.13 215);
+  --agent-cursor-3: oklch(0.6 0.2 300);
+  --agent-cursor-4: oklch(0.67 0.17 35);
+  --agent-cursor-5: oklch(0.6 0.19 262);
+  --agent-cursor-6: oklch(0.6 0.23 330);
+  /* 每种颜色的「伴色」：光环上紧挨着它的那一色（珊瑚—粉—品红—紫—蓝—青一圈），
+     方框描边、外晕与连线光晕用主色→伴色的过渡，和全屏光效一样是两三种颜色相接，而不是单色 */
+  --agent-cursor-1-b: var(--agent-cursor-3);
+  --agent-cursor-2-b: var(--agent-cursor-5);
+  --agent-cursor-3-b: var(--agent-cursor-1);
+  --agent-cursor-4-b: var(--agent-cursor-1);
+  --agent-cursor-5-b: var(--agent-cursor-2);
+  --agent-cursor-6-b: var(--agent-cursor-4);
   /* 入场的时长：鼠标落位 → 拖开 → 停留 → 淡出；干活 / 连线：演一整段 + 停留，淡出占掉最后那一截。
      停留那一段是演完后鼠标与光效原地多留一会儿再消失，免得一闪而过。
      改这里要同步 agent-activity.tsx 的 ARRIVE_MS / WORK_MS */
@@ -50,12 +59,12 @@
   --node-video: oklch(0.78 0.12 12);
   --node-audio: oklch(0.82 0.1 80);
   --node-concat: oklch(0.8 0.09 165);
-  --agent-cursor-1: oklch(0.8 0.12 55);
-  --agent-cursor-2: oklch(0.78 0.12 292);
-  --agent-cursor-3: oklch(0.8 0.09 190);
-  --agent-cursor-4: oklch(0.78 0.11 255);
-  --agent-cursor-5: oklch(0.8 0.12 350);
-  --agent-cursor-6: oklch(0.8 0.11 145);
+  --agent-cursor-1: oklch(0.8 0.13 355);
+  --agent-cursor-2: oklch(0.82 0.1 215);
+  --agent-cursor-3: oklch(0.78 0.13 300);
+  --agent-cursor-4: oklch(0.82 0.11 40);
+  --agent-cursor-5: oklch(0.78 0.12 262);
+  --agent-cursor-6: oklch(0.78 0.14 330);
 }
 
 /* 高光横扫（节点主视觉骨架、面板附件格共用）。与 web 全局的 media-card-shimmer 同一条曲线，
@@ -69,23 +78,11 @@
   animation: canvas-media-shimmer 1.6s ease-in-out infinite;
 }
 
-/* 工作光晕的旋转角（与 web 全局的 --glow-angle / glow-border-spin 同义，独立声明理由同上） */
-@property --canvas-glow-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
-}
-@keyframes canvas-glow-spin {
-  to {
-    --canvas-glow-angle: 360deg;
-  }
-}
-
-/* 画布工作光晕：agent 操控画布时，画布四周缓慢旋转的柔和彩色辉光，表现 AI 正在奋力创作。
-   无边框、无硬边线；透明区与画布同为矩形：用四条边线性渐变的并集做 mask —— 四边发光、
-   向内淡出，中心留一块矩形透明区（形状跟画布一致），随 --canvas-glow-angle 旋转。
-   pointer-events:none 不挡交互。 */
-.canvas-working-overlay {
+/* agent 工作光效（AgentGlow，iOS 风格的边缘光）：光从触发侧涌入、整屏铺色，收拢成沿四边的彩色光环。
+   逐帧的厚度、颜色、模糊都由组件用 rAF 直接写到这些层的内联样式上，这里只定结构。
+   光环带的做法：.ring 用 padding 定四边带宽，mask 挖掉内容区，只留一圈；外层 .wrap 做模糊
+   （filter 先于 mask 生效，所以模糊得放在外层，内缘才是柔的）。pointer-events:none 不挡交互。 */
+.canvas-agent-glow {
   position: absolute;
   inset: 0;
   z-index: 5;
@@ -93,35 +90,29 @@
   border-radius: inherit;
   overflow: hidden;
 }
-.canvas-working-overlay::before {
-  content: "";
+.canvas-agent-glow > div {
   position: absolute;
   inset: 0;
-  background: conic-gradient(
-    from var(--canvas-glow-angle),
-    oklch(0.72 0.23 20),
-    oklch(0.75 0.2 90),
-    oklch(0.72 0.22 160),
-    oklch(0.7 0.24 235),
-    oklch(0.73 0.24 305),
-    oklch(0.72 0.23 20)
-  );
-  filter: blur(16px); /* 模糊 → 柔和辉光，无硬边框线；收窄以贴合 ~50px 范围 */
-  opacity: 0.42; /* 弱化存在感 */
-  /* 四条边各自从边缘（实）向内 50px（透明）渐变，并集 → 距画布边约 50px 的矩形柔光带、
-     中心矩形透明区（与画布同形） */
-  mask:
-    linear-gradient(to right, #000, transparent 50px),
-    linear-gradient(to left, #000, transparent 50px),
-    linear-gradient(to bottom, #000, transparent 50px),
-    linear-gradient(to top, #000, transparent 50px);
-  mask-composite: add;
-  animation: canvas-glow-spin 3s linear infinite; /* 旋转（加快） */
 }
-@media (prefers-reduced-motion: reduce) {
-  .canvas-working-overlay::before {
-    animation: none;
-  }
+/* 涌入那一下的底色雾：用页面底色，亮色下是一层白雾、暗色下是一层压暗，两种主题都成立 */
+.canvas-agent-glow__haze {
+  background: var(--background);
+  opacity: 0;
+}
+/* 彩光铺色叠两遍：一遍正常叠加给底色染色，一遍滤色（screen）把深色文字 / 图标染成粉、青（白底不变） */
+.canvas-agent-glow__tint {
+  mix-blend-mode: screen;
+}
+.canvas-agent-glow__ring {
+  position: absolute;
+  inset: 0;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+/* 光环最内侧的一层乳白晕：同样用页面底色，亮色下把彩光柔成粉彩，暗色下不会糊成一圈灰 */
+.canvas-agent-glow__ring--milk {
+  background: color-mix(in oklch, var(--background) 55%, transparent);
 }
 
 /* 画布节点。
@@ -360,18 +351,35 @@
   top: 0;
   left: 0;
   box-sizing: border-box;
-  border: 1.5px solid var(--agent-fx-color);
+  /* 只在四周发光、卡面不上色：渐变描边画在 ::before 上并挖空内容区，外晕全在卡片外侧。
+     （别用 padding-box 半透明底 + border-box 渐变的双层背景：半透明的那层盖不住，整张卡会透出满色渐变） */
   border-radius: var(--radius);
-  background: color-mix(in oklch, var(--agent-fx-color) 7%, transparent);
   box-shadow:
-    0 0 0 3px color-mix(in oklch, var(--agent-fx-color) 16%, transparent),
-    0 0 22px 2px color-mix(in oklch, var(--agent-fx-color) 42%, transparent);
+    0 0 0 3px color-mix(in oklch, var(--agent-fx-color) 14%, transparent),
+    -6px -4px 22px 1px color-mix(in oklch, var(--agent-fx-color) 38%, transparent),
+    6px 4px 24px 1px color-mix(in oklch, var(--agent-fx-color-b) 34%, transparent);
   animation:
     canvas-agent-draw var(--agent-fx-draw) var(--agent-fx-ease)
       var(--agent-fx-delay) both,
     canvas-agent-fade var(--agent-fx-out) ease-out
       calc(var(--agent-fx-delay) + var(--agent-fx-draw) + var(--agent-fx-hold))
       forwards;
+}
+/* 描边：主色→伴色的渐变，mask 挖掉内容区只留 1.5px 一圈 */
+.canvas-agent-fx__frame::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(
+    135deg,
+    var(--agent-fx-color),
+    var(--agent-fx-color-b)
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
 }
 @keyframes canvas-agent-draw {
   from {
@@ -404,7 +412,9 @@
   fill: var(--agent-fx-color);
   stroke: var(--background);
   stroke-width: 1.5;
-  filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.28));
+  /* 箭头自身一层贴边投影 + 一圈伴色的柔光，和方框 / 全屏光效同一组颜色 */
+  filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.28))
+    drop-shadow(0 0 5px color-mix(in oklch, var(--agent-fx-color-b) 60%, transparent));
   animation:
     canvas-agent-cursor-in 280ms ease-out both,
     canvas-agent-drag var(--agent-fx-draw) var(--agent-fx-ease)
@@ -495,7 +505,8 @@
   width: 16px;
   height: 16px;
   margin: -8px 0 0 -8px;
-  border: 1.5px solid var(--agent-fx-color);
+  /* 涟漪用伴色：箭头主色、涟漪伴色，一下一下点的时候两色交替 */
+  border: 1.5px solid var(--agent-fx-color-b);
   border-radius: 999px;
   opacity: 0;
   animation:
@@ -531,9 +542,13 @@
   stroke-linecap: round;
   stroke-dasharray: 1;
   pointer-events: none;
+  /* 线本身用主色；光晕内圈主色、外圈伴色，像全屏光效那样两色相接 */
   filter: drop-shadow(
-    0 0 4px color-mix(in oklch, var(--agent-fx-color) 75%, transparent)
-  );
+      0 0 3px color-mix(in oklch, var(--agent-fx-color) 75%, transparent)
+    )
+    drop-shadow(
+      0 0 7px color-mix(in oklch, var(--agent-fx-color-b) 55%, transparent)
+    );
   animation:
     canvas-agent-edge-draw 600ms var(--agent-fx-ease) both,
     canvas-agent-fade var(--agent-fx-out) ease-out

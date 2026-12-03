@@ -43,6 +43,7 @@ import { ConnectDropMenu, type ConnectDrop } from "./connect-drop-menu";
 import { applyMagnet, releaseMagnet } from "./handle-magnet";
 import { SelectionToolbar } from "./selection-toolbar";
 import { AgentNodeFxContext, useAgentActivity } from "./agent-activity";
+import { AgentGlow, type AgentGlowOrigin } from "./agent-glow";
 import { nodeTypes } from "./canvas-nodes";
 import { CanvasZoomControls } from "./canvas-zoom-controls";
 
@@ -379,6 +380,11 @@ export interface FlowCanvasProps {
    * 宿主把它接到状态条里的开关上（useAgentFollow），关掉后视野留在用户自己摆的位置。
    */
   followAgent?: boolean;
+  /**
+   * agent 工作光效从哪一侧涌入（见 AgentGlow）。宿主按 agent 对话所在的一侧传：
+   * 对话在画布左边就传 "left"，在右边就传 "right"。缺省 "right"。
+   */
+  agentGlowOrigin?: AgentGlowOrigin;
   /** 「加入对话」圈定的节点 id（空 = 关注整块画布） */
   focusNodeIds: string[];
   /** 设置 / 清空圈定（传空数组即取消） */
@@ -427,6 +433,7 @@ function FlowCanvasInner({
   onUploadNodeFile,
   loading,
   followAgent = true,
+  agentGlowOrigin = "right",
   focusNodeIds,
   onSetFocus,
   onAddConnectedNode,
@@ -463,6 +470,8 @@ function FlowCanvasInner({
     };
   }, []);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  // react-flow 根节点：agent 工作光效涌入时把它推开、压一下（见 AgentGlow 的 contentRef）
+  const flowRef = useRef<HTMLDivElement>(null);
   const { screenToFlowPosition, setCenter, getZoom, getNodes } = useReactFlow();
 
   /**
@@ -802,7 +811,12 @@ function FlowCanvasInner({
     >
       <CanvasEditorContext.Provider value={editor}>
       <AgentNodeFxContext.Provider value={agentActivity.nodes}>
+      {/* 只裁 react-flow 这一层：光效涌入时它被推开 / 透视压缩，露出的边不能溢出到画布外。
+          不裁整个根节点——拖线菜单（ConnectDropMenu）等浮层也挂在根节点里、按松手位置定位，
+          靠近画布边缘时要能伸到画布外完整显示 */}
+      <div className="absolute inset-0 overflow-clip">
       <ReactFlow
+        ref={flowRef}
         nodes={nodes}
         edges={flowEdges}
         nodeTypes={nodeTypes}
@@ -943,6 +957,7 @@ function FlowCanvasInner({
           active={readOnly && followAgent}
         />
       </ReactFlow>
+      </div>
       </AgentNodeFxContext.Provider>
       </CanvasEditorContext.Provider>
       {/* 空画布：给一句话说清怎么开始。不画插画、不放大图标——画布本身才是主角 */}
@@ -974,9 +989,9 @@ function FlowCanvasInner({
           }}
         />
       )}
-      {/* 四周呼吸式光晕：表现 AI 正在奋力操控画布（动效见 canvas.css .canvas-working-overlay）。
+      {/* agent 操控画布期间的边缘光效：从对话所在的一侧涌入，收拢成四周流动的彩色光环，结束时退回边缘。
           「Agent working / 只读」的文字状态在顶部 header 里，不在画布内 */}
-      {readOnly && <div className="canvas-working-overlay" aria-hidden />}
+      <AgentGlow active={readOnly} origin={agentGlowOrigin} contentRef={flowRef} />
     </div>
   );
 }

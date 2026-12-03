@@ -184,7 +184,8 @@ export const ChatSidePanel = memo(function ChatSidePanel({
           >
             {tab.kind === 'site' && <SitePane key={tab.openCount} spec={tab.spec} workspaceDir={workspaceDir} />}
             {tab.kind === 'video' && <VideoEditorView conversationId={conversationId} path={tab.path} />}
-            {tab.kind === 'canvas' && <CanvasWorkspace canvasId={tab.canvasId} />}
+            {/* 侧栏在对话右边：agent 对话在画布左侧，光效从左边涌入 */}
+            {tab.kind === 'canvas' && <CanvasWorkspace canvasId={tab.canvasId} chatSide="left" />}
             {tab.kind === 'launcher' && (
               <SidePanelLauncher
                 conversation={conversation}

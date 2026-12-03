@@ -7,6 +7,7 @@ import {
   CanvasPlatformProvider,
   CanvasSaveStatus,
   FlowCanvas,
+  type AgentGlowOrigin,
   type CanvasLocale,
   type CanvasPlatform,
   useAgentFollow,
@@ -59,6 +60,7 @@ export function CanvasView({
   return (
     <CanvasWorkspace
       canvasId={canvasId}
+      chatSide="right"
       headerInset={headerInset}
       leading={
         <Button variant="ghost" size="sm" onClick={onBack}>
@@ -105,6 +107,7 @@ export function CanvasWorkspace({
   leading,
   trailing,
   aside,
+  chatSide,
 }: {
   canvasId: string;
   headerInset?: string;
@@ -114,6 +117,8 @@ export function CanvasWorkspace({
   trailing?: ReactNode;
   /** 编辑区右边的一栏 */
   aside?: ReactNode;
+  /** agent 对话在画布的哪一侧：工作光效从这一侧涌入（整页视图对话栏在右；对话旁的侧栏里，对话在左） */
+  chatSide: AgentGlowOrigin;
 }) {
   const { t, i18n } = useTranslation();
   const locale = canvasLocaleOf(i18n.language);
@@ -199,6 +204,7 @@ export function CanvasWorkspace({
                   onUploadNodeFile={board.uploadNodeFile}
                   loading={doc.isLoading}
                   followAgent={followAgent}
+                  agentGlowOrigin={chatSide}
                   focusNodeIds={board.focusNodeIds}
                   onSetFocus={board.setFocus}
                   onAddConnectedNode={board.addNode}

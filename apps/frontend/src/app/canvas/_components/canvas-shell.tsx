@@ -5,6 +5,7 @@ import {
   FlowCanvas,
   useAgentFollow,
   useIsMobile,
+  type AgentGlowOrigin,
   type CanvasPlatform,
 } from "@agent-test/canvas-ui";
 import { LayoutGrid, MessagesSquare } from "lucide-react";
@@ -67,6 +68,8 @@ export function CanvasShell({ sessionId }: { sessionId: string | null }) {
   const isMobile = useIsMobile();
   const [listOpen, setListOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  // 对话面板在画布哪一侧（悬浮层回报）：agent 工作光效从这一侧涌入。手机上对话是底部抽屉，固定从右侧
+  const [chatSide, setChatSide] = useState<AgentGlowOrigin>("right");
   // 对话入口按钮的执行态：面板收起 / 抽屉关着时，agent 在干什么只能从入口透出来
   const agentUi = useAgentPhaseUi(c.chat.items, c.busy);
 
@@ -133,6 +136,7 @@ export function CanvasShell({ sessionId }: { sessionId: string | null }) {
             onUploadNodeFile={c.uploadNodeFile}
             loading={c.isLoading}
             followAgent={followAgent}
+            agentGlowOrigin={isMobile ? "right" : chatSide}
             focusNodeIds={c.focusNodeIds}
             onSetFocus={c.setFocus}
             onAddConnectedNode={c.addConnectedNode}
@@ -182,6 +186,7 @@ export function CanvasShell({ sessionId }: { sessionId: string | null }) {
             chat={chat}
             chatActions={chatActions}
             dismissRef={dismissRef}
+            onChatSideChange={setChatSide}
           />
         )}
       </div>

@@ -707,7 +707,7 @@ export class CanvasService {
   // ───────────────────────────────────────────────────────────────────────────
 
   /**
-   * 申请 / 续期运行锁：没人持锁、锁已过期、或就是自己持锁时成功（到期时刻顺延一个 TTL）。
+   * 申请 / 续期运行锁：没人持锁、锁已过期、或就是自己持锁时成功（到期时刻顺延 ttlMs，缺省 CANVAS_LOCK_TTL_MS）。
    * 服务端画布 agent 在跑、或别的 desktop 持着未过期的锁 → CANVAS_BUSY。
    * 一条带条件的 UPDATE 完成判断与写入，并发申请只有一个能成功。
    */
@@ -716,10 +716,11 @@ export class CanvasService {
     tenantId: string,
     holderId: string,
     label: string | null,
+    ttlMs: number = CANVAS_LOCK_TTL_MS,
   ): Promise<CanvasRunLock> {
     await this.assertOwner(id, tenantId);
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + CANVAS_LOCK_TTL_MS);
+    const expiresAt = new Date(now.getTime() + ttlMs);
     const r = await this.prisma.canvasSession.updateMany({
       where: {
         id,

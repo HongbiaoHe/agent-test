@@ -97,6 +97,10 @@ test('画布：列表新建 → 改名 → 右侧对话里本机 agent 建节点
     await expect(approval).toBeVisible({ timeout: 120_000 });
     await expect(view.locator('.react-flow__node').filter({ hasText: '镜头一A' })).toBeVisible({ timeout: 20_000 });
     await expect(view.getByTestId('canvas-lock-status')).toBeVisible({ timeout: 20_000 });
+    // agent 操控期间画布四周亮起工作光效：整页画布的对话栏在右侧，光从右边涌入（不镜像）
+    const glow = view.getByTestId('agent-glow');
+    await expect(glow).toHaveAttribute('data-origin', 'right');
+    await expect(glow).toHaveCSS('transform', 'none');
     // agent 操控期间状态旁边有「自动聚焦」开关：默认开，可关可开（选择记在本机，这里测完拨回开）
     const follow = page.getByTestId('canvas-follow-agent');
     await expect(follow).toBeChecked();
@@ -108,7 +112,31 @@ test('画布：列表新建 → 改名 → 右侧对话里本机 agent 建节点
     await approval.getByRole('button', { name: '拒绝', exact: true }).click();
     expect(await waitTurn(page, { approve: false })).toBe(0);
     await expect(view.getByTestId('canvas-lock-status')).toHaveCount(0, { timeout: 20_000 });
+    // 锁释放后光效退场卸载
+    await expect(glow).toHaveCount(0, { timeout: 5_000 });
     await expect(view.locator('.react-flow__node')).toHaveCount(2);
+
+    // 3b') 贴着画布右边缘右键新建：菜单向右伸到对话栏上方，整块都要看得见、点得到
+    // （只裁 react-flow 那一层；画布根节点不能裁——否则菜单越过画布边缘的部分被切掉）
+    const board = view.getByTestId('canvas-board');
+    const boardBox = await board.boundingBox();
+    if (!boardBox) throw new Error('画布没有布局');
+    await page.mouse.click(boardBox.x + boardBox.width - 24, boardBox.y + boardBox.height * 0.4, { button: 'right' });
+    const dropMenu = view.locator('div').filter({ has: page.getByText('添加节点', { exact: true }) }).last();
+    await expect(dropMenu).toBeVisible();
+    const menuBox = await dropMenu.boundingBox();
+    if (!menuBox) throw new Error('菜单没有布局');
+    expect(menuBox.x + menuBox.width, '菜单应伸出画布右边缘').toBeGreaterThan(boardBox.x + boardBox.width);
+    // 菜单里最靠右下的那一项：用命中测试确认它真的在最上层（被裁掉时命中的是底下的对话栏）
+    const lastItem = dropMenu.getByRole('button').last();
+    const hit = await lastItem.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.right - 4, r.top + r.height / 2);
+      return top !== null && el.contains(top);
+    });
+    expect(hit, '菜单伸出画布的部分不能被裁掉').toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(dropMenu).toHaveCount(0);
 
     // 3c) 音频生成节点：agent 先查音频模型，再建 audio_gen 与 video_gen，把音频连给视频当参考。只搭结构，不生成
     await input.fill(

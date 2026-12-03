@@ -1542,6 +1542,27 @@ describe('CanvasService', () => {
       ).rejects.toMatchObject({ errCode: ErrorCodes.CANVAS_BUSY.code });
     });
 
+    it('申请时可指定有效期（画布 MCP 用更短的 20 秒）：到期时刻按传入的 ttl 顺延', async () => {
+      mockPrisma.canvasSession.findFirst.mockResolvedValue(owner);
+      mockPrisma.canvasSession.updateMany.mockResolvedValueOnce({ count: 1 });
+      const before = Date.now();
+      const lock = await service.acquireRunLock(
+        's1',
+        't1',
+        'mcp:g1',
+        'Claude Code',
+        20_000,
+      );
+      const ttl = Date.parse(lock.expiresAt) - before;
+      expect(ttl).toBeGreaterThanOrEqual(20_000);
+      expect(ttl).toBeLessThan(21_000);
+      const data: unknown =
+        mockPrisma.canvasSession.updateMany.mock.calls[0][0];
+      expect(data).toMatchObject({
+        data: { runLockExpiresAt: new Date(lock.expiresAt) },
+      });
+    });
+
     it('持锁期间：用户结构编辑与上传被拒、服务端 agent 不能开跑；锁过期后恢复', async () => {
       const locked = {
         runLockHolder: 'holder-0001',

@@ -21,6 +21,7 @@ export {
   type NodeContentPatch,
 } from "./components/flow-canvas";
 export type { SaveState } from "./lib/save-state";
+export type { AgentGlowOrigin } from "./components/agent-glow";
 
 // —— 画布外壳也会用到的板上 UI（保存状态、浮岛、工具条、节点类型图标）——
 export { CanvasSaveStatus } from "./components/canvas-save-status";

@@ -485,8 +485,8 @@ test("agent activity on the canvas: new nodes are drawn in, updates and new edge
 
   await apiOk(page, `/canvas-agent/${id}/lock`, { method: "POST", body: { holderId, label: "E2E Agent" } });
   try {
-    // 占用到了页面上（工作光晕出现）再动手
-    await expect(page.locator(".canvas-working-overlay")).toBeVisible();
+    // 占用到了页面上（工作光效出现，对话默认停靠右侧 → 从右侧涌入）再动手
+    await expect(page.getByTestId("agent-glow")).toHaveAttribute("data-origin", "right");
 
     // 1) 新建：三个节点同时入场，各有一枚鼠标 + 方框，颜色互不相同；卡片自己处在「被拉开」的状态
     const [shot, narration, clip] = await Promise.all([
@@ -536,7 +536,7 @@ test("agent activity on the canvas: new nodes are drawn in, updates and new edge
   }
 
   // 没被占用时用户自己加的节点：直接出现，不演
-  await expect(page.locator(".canvas-working-overlay")).toHaveCount(0);
+  await expect(page.getByTestId("agent-glow")).toHaveCount(0);
   const box = await page.locator(".react-flow").boundingBox();
   if (!box) throw new Error("canvas is not laid out");
   const mine = await addNodeAt(page, id, box.x + 120, box.y + 160, "Image");
@@ -600,6 +600,79 @@ test("auto-focus switch in the agent status pill: off keeps the view still, on f
   }
   // 没有 agent 在操控时胶囊与开关一起消失
   await expect(follow).toHaveCount(0);
+});
+
+// agent 工作光效从对话所在的一侧涌入：对话停靠左侧 → 从左边，停靠右侧 → 从右边；占用结束后光效退场卸载。
+// 以「desktop 本机 agent」的身份占用画布，不经模型、不生成。
+test("agent working glow enters from the side the chat panel is docked on, and leaves when the agent stops", async ({
+  page,
+}) => {
+  const id = await createCanvas(page, `E2E Glow ${uniqueTag()}`);
+  createdCanvases.push(id);
+  const dockChat = (side: "left" | "right") =>
+    page.addInitScript((s) => {
+      localStorage.setItem("canvas.panel.chat.placement", JSON.stringify({ mode: "dock", side: s, width: 384 }));
+    }, side);
+  const holderId = `e2e-${uniqueTag()}`;
+  const lock = () =>
+    apiOk(page, `/canvas-agent/${id}/lock`, { method: "POST", body: { holderId, label: "E2E Agent" } });
+  const unlock = () => apiOk(page, `/canvas-agent/${id}/unlock`, { method: "POST", body: { holderId } });
+  const glow = page.getByTestId("agent-glow");
+  // 光环那一层的四边带宽（组件逐帧写在内联 padding 上）：出现后应收拢到一圈有厚度的光环
+  const ringPadding = () =>
+    glow.locator(".canvas-agent-glow__ring").nth(1).evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
+
+  // 光涌入时底下的画布被推开、触发侧往里压（react-flow 根节点上的 transform），约 0.9s 内回弹复原
+  const flowTransform = () => page.locator(".react-flow").first().evaluate((el) => getComputedStyle(el).transform);
+
+  await dockChat("left");
+  await openCanvas(page, id, true);
+  await expect(glow).toHaveCount(0);
+  expect(await flowTransform()).toBe("none");
+  await lock();
+  try {
+    await expect.poll(flowTransform, { intervals: [16], timeout: 3_000 }).not.toBe("none");
+    await expect.poll(flowTransform, { timeout: 3_000 }).toBe("none");
+    await expect(glow).toHaveAttribute("data-origin", "left");
+    await expect(glow).toHaveAttribute("data-state", "active");
+    // 镜像：左侧触发是整层水平翻转
+    await expect(glow).toHaveCSS("transform", "matrix(-1, 0, 0, 1, 0, 0)");
+    await expect.poll(ringPadding, { timeout: 5_000 }).toBeGreaterThan(0);
+  } finally {
+    await unlock();
+  }
+  // 退场（约 0.22s）后整层卸载
+  await expect(glow).toHaveCount(0, { timeout: 5_000 });
+
+  // 对话挪到右侧停靠：光效改从右边涌入
+  await dockChat("right");
+  await page.reload();
+  await waitCanvasReady(page);
+  await lock();
+  try {
+    await expect(glow).toHaveAttribute("data-origin", "right");
+    await expect(glow).toHaveCSS("transform", "none");
+  } finally {
+    await unlock();
+  }
+  await expect(glow).toHaveCount(0, { timeout: 5_000 });
+
+  // 减弱动态效果：不涌入、不推画布，但光环要照常画出来（一圈静止的彩色光环）
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await waitCanvasReady(page);
+  await lock();
+  try {
+    await expect(glow).toBeVisible();
+    const ringBackground = () =>
+      glow.locator(".canvas-agent-glow__ring").nth(1).evaluate((el) => getComputedStyle(el).backgroundImage);
+    await expect.poll(ringBackground, { timeout: 3_000 }).toContain("conic-gradient");
+    await page.waitForTimeout(600);
+    expect(await flowTransform()).toBe("none");
+  } finally {
+    await unlock();
+  }
+  await expect(glow).toHaveCount(0, { timeout: 5_000 });
 });
 
 test("agent builds the workflow in review mode without generating", async ({ page }, testInfo) => {
