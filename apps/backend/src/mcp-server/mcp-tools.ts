@@ -7,7 +7,7 @@ import {
   CANVAS_READONLY_TOOLS,
   createCanvasTools as createSharedCanvasTools,
 } from '@agent-test/agent-core/canvas/canvas-tools';
-import { CANVAS_LOCK_RENEW_MS } from '@agent-test/canvas-schema';
+import { MCP_LOCK_RENEW_MS, MCP_LOCK_TTL_MS } from '@agent-test/canvas-schema';
 import { z } from 'zod';
 import { BusinessException } from '../common/errors/business.exception';
 import type { McpCanvasService } from './mcp-canvas.service';
@@ -131,7 +131,7 @@ async function guarded(
 const CANCELLED_MESSAGE = '调用已取消';
 
 /**
- * 写操作执行期间按 CANVAS_LOCK_RENEW_MS 续锁：锁只在调用开始时申请一次，一次调用若跑过 60 秒 TTL，
+ * 写操作执行期间按 MCP_LOCK_RENEW_MS 续锁：锁只在调用开始时申请一次，一次调用若跑过 MCP_LOCK_TTL_MS（20 秒），
  * 别的 agent / 网页用户就能在它还在写的时候插进来。续不上（已被别人接手）就由下一次写入报 CANVAS_BUSY。
  */
 async function withLockRenewal<T>(
@@ -140,7 +140,7 @@ async function withLockRenewal<T>(
 ): Promise<T> {
   const timer = setInterval(() => {
     renew().catch(() => undefined);
-  }, CANVAS_LOCK_RENEW_MS);
+  }, MCP_LOCK_RENEW_MS);
   try {
     return await run();
   } finally {
@@ -171,6 +171,9 @@ const SHARED_TEMPLATE = createSharedCanvasTools(() =>
 const PREVIEW_HINT =
   '开始操作一块画布时（create_canvas 之后，或选定已有画布、第一次改它之前），先用你能用的预览面板 / 浏览器打开它的 canvasUrl，让用户实时看到你的每一步改动；同一块画布只需打开一次。没有预览能力就把 canvasUrl 发给用户。打开后若显示登录页，请用户在该页登录。';
 
+/** 写画布期间画布页显示「<agent> 正在编辑」、用户不能改结构；MCP 没有「做完了」的信号，要 agent 自己说 */
+const RELEASE_HINT = `改画布期间画布页会显示「正在编辑」、用户不能改结构。一批修改做完、或要停下来等用户回复时，调用一次 release_canvas 结束占用；不调用的话，最后一次写入 ${MCP_LOCK_TTL_MS / 1000} 秒后自动结束。`;
+
 const INSTRUCTIONS = [
   '这是一个可视化 AI 生成画布：节点是图片 / 视频的上传或生成步骤，连线表示上游素材流向下游。',
   '工作方式：先 list_canvases 或 create_canvas 拿到 canvasId，再 get_canvas 看现状（含放置安全区），然后增删改节点与连线。',
@@ -178,6 +181,7 @@ const INSTRUCTIONS = [
   `生成是异步的：generate_media_node / merge_video_node 返回 generationId 后，用 wait_for_generations 等结果（单次最多等 ${WAIT_MAX_S} 秒，没完再调）。`,
   '要看节点产物（图 / 视频 / 音频）的实际内容（如检查分镜、人物一致性）用 inspect_node_media，它回画面的文字描述（默认摘要，detail=true 给完整描述）；get_canvas 只有结构与产物 URL。',
   '相互依赖的调用请逐个进行、等上一个返回再调下一个。画布被别人占用时会返回 CANVAS_BUSY，稍后重试即可。',
+  RELEASE_HINT,
 ].join('\n');
 
 /**
@@ -266,6 +270,21 @@ export function buildCanvasMcpServer(
   }
 
   if (can('canvas:write')) {
+    server.registerTool(
+      'release_canvas',
+      {
+        description: `结束你对这块画布的占用：一批修改做完、或要停下来等用户回复时调用一次，画布页上「正在编辑」的状态立即消失，用户可以接着编辑。之后再改这块画布会自动重新占用，不需要额外操作。不调用的话，最后一次写入 ${MCP_LOCK_TTL_MS / 1000} 秒后自动结束占用。返回 released：true 表示释放了你持有的占用；false 表示本来就没有（已过期或从未占用），也无需处理。`,
+        inputSchema: { canvasId },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      ({ canvasId: id }) =>
+        guarded(async () => json(await svc.releaseLock(p, id))),
+    );
     server.registerTool(
       'create_canvas',
       {

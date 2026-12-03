@@ -28,6 +28,14 @@ export function isMcpLock(lock: Pick<CanvasRunLock, 'holderId'>): boolean {
 export const CANVAS_LOCK_TTL_MS = 60_000;
 export const CANVAS_LOCK_RENEW_MS = 20_000;
 
+/**
+ * 画布 MCP（第三方 agent）持有的锁更短：MCP 没有「这一轮做完了」的信号，agent 没调 release_canvas 时
+ * 只能等锁到期，画布页上「正在编辑」才消失——60 秒太久。单次写调用执行期间按 MCP_LOCK_RENEW_MS 心跳续期
+ * （同样留出连丢两次心跳的余量），两次写调用之间的空档超过有效期则锁先失效、下次写入再自动占回。
+ */
+export const MCP_LOCK_TTL_MS = 20_000;
+export const MCP_LOCK_RENEW_MS = 6_000;
+
 /** 锁此刻是否有效 */
 export function isLockActive(
   lock: Pick<CanvasRunLock, 'expiresAt'> | null | undefined,

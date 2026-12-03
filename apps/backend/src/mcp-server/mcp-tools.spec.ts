@@ -7,7 +7,7 @@ import type { McpCanvasService } from './mcp-canvas.service';
 import type { McpPrincipal } from './mcp-grant.service';
 import type { McpScope } from './mcp-server.config';
 import type { StructuredToolInterface } from '@langchain/core/tools';
-import { CANVAS_LOCK_RENEW_MS } from '@agent-test/canvas-schema';
+import { MCP_LOCK_RENEW_MS, MCP_LOCK_TTL_MS } from '@agent-test/canvas-schema';
 import { INTERNAL_ERROR_MESSAGE } from './mcp-errors';
 import {
   adaptDescription,
@@ -31,6 +31,7 @@ function fakeSvc() {
   return {
     assertAccess: jest.fn(() => Promise.resolve()),
     lockForWrite: jest.fn(() => Promise.resolve()),
+    releaseLock: jest.fn(() => Promise.resolve({ released: true })),
     listCanvases: jest.fn(() =>
       Promise.resolve({ items: [], nextCursor: null }),
     ),
@@ -206,18 +207,18 @@ describe('画布 MCP 工具装配', () => {
           arguments: { canvasId: 'cv1', type: 'image_gen', x: 0, y: 0 },
         },
         undefined,
-        { timeout: CANVAS_LOCK_RENEW_MS * 100 }, // 假时钟推进时别让客户端自己超时
+        { timeout: MCP_LOCK_RENEW_MS * 100 }, // 假时钟推进时别让客户端自己超时
       );
       // 等调用真正进到工具里
       while (invoke.mock.calls.length === 0) {
         await new Promise((r) => setImmediate(r));
       }
       expect(svc.lockForWrite).toHaveBeenCalledTimes(1);
-      await jest.advanceTimersByTimeAsync(CANVAS_LOCK_RENEW_MS * 3);
+      await jest.advanceTimersByTimeAsync(MCP_LOCK_RENEW_MS * 3);
       expect(svc.lockForWrite).toHaveBeenCalledTimes(4);
       finish('{"ok":true}');
       await call;
-      await jest.advanceTimersByTimeAsync(CANVAS_LOCK_RENEW_MS * 3);
+      await jest.advanceTimersByTimeAsync(MCP_LOCK_RENEW_MS * 3);
       expect(svc.lockForWrite).toHaveBeenCalledTimes(4); // 调用结束就不再续
       expect(invoke).toHaveBeenCalledWith(
         { type: 'image_gen', x: 0, y: 0 },
@@ -304,6 +305,42 @@ describe('画布 MCP 工具装配', () => {
     });
     expect(r.isError).toBe(true);
     expect(svc.lockForWrite).not.toHaveBeenCalled();
+  });
+
+  it('release_canvas：写权限才有；释放本授权持有的锁并回 released，不经隐式锁', async () => {
+    expect(
+      await toolNames(await connect(fakeSvc(), ['canvas:read'])),
+    ).not.toContain('release_canvas');
+
+    const svc = fakeSvc();
+    const client = await connect(svc, ['canvas:read', 'canvas:write']);
+    const tool = (await client.listTools()).tools.find(
+      (t) => t.name === 'release_canvas',
+    );
+    expect(tool?.inputSchema.required).toContain('canvasId');
+    expect(tool?.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+    });
+    const r = await client.callTool({
+      name: 'release_canvas',
+      arguments: { canvasId: 'cv1' },
+    });
+    expect(r.isError).toBeFalsy();
+    expect(JSON.stringify(r.content)).toContain('\\"released\\":true');
+    expect(svc.releaseLock).toHaveBeenCalledWith(
+      expect.objectContaining({ grantId: 'g1' }),
+      'cv1',
+    );
+    expect(svc.lockForWrite).not.toHaveBeenCalled();
+  });
+
+  it('服务说明告诉 agent 改完调用 release_canvas，以及不调用时多久自动结束', async () => {
+    const client = await connect(fakeSvc(), ['canvas:read', 'canvas:write']);
+    const instructions = client.getInstructions() ?? '';
+    expect(instructions).toContain('release_canvas');
+    expect(instructions).toContain(`${MCP_LOCK_TTL_MS / 1000} 秒`);
   });
 
   it('create_canvas 回 canvasId 与 canvasUrl，并提示先在预览里打开', async () => {
