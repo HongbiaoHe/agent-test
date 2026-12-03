@@ -11,7 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-import { apiKey, launch, newChat, saveGoogleKey, screens, tempDirs, waitTurn } from './helpers';
+import { apiKey, launch, newChat, saveGoogleKey, screens, sendAndWait, tempDirs, waitTurn } from './helpers';
 
 const webApi = process.env.SPARK_E2E_WEB_API ?? '';
 const EMAIL = 'e2e-spark-canvas@example.test';
@@ -165,6 +165,22 @@ test('画布：列表新建 → 改名 → 右侧对话里本机 agent 建节点
     expect(await waitTurn(page, { approve: false })).toBe(0);
     await expect(sideCanvas.locator('.react-flow__node').filter({ hasText: '待清空' })).toBeVisible();
     await side.getByRole('button', { name: '关闭侧栏' }).click();
+
+    // 让 agent 按需查看当前画布：get_canvas 只读、不用审批，结果里是画布的节点数据（点开工具详情能看到）
+    expect(
+      await sendAndWait(page, '调用 get_canvas 查看当前画布，然后用一句话告诉我画布上有几个节点。不要调用别的工具，也不要问我。', {
+        approve: false,
+      }),
+    ).toBe(0);
+    await expect(page.getByTestId('approval-panel')).toHaveCount(0);
+    // 思考 + 工具调用收在一个活动组里：先展开这一轮的步骤，再点工具行看详情
+    const steps = page.getByTestId('timeline');
+    await steps.getByText(/用时 .* 步/).last().click();
+    await steps.getByText('get_canvas', { exact: true }).last().click();
+    const detail = page.locator('aside').filter({ hasText: 'get_canvas' });
+    await expect(detail).toContainText('当前画布实时状态');
+    await expect(detail).toContainText('待清空');
+    await page.screenshot({ path: join(screens, 'canvas-3c-get-canvas.png') });
 
     // 6) 列表里有这两块画布（与网页端同一批）
     await page.getByRole('button', { name: '画布', exact: true }).click();

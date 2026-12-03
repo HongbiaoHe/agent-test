@@ -24,10 +24,12 @@ import {
   type CanvasRunContext,
   createBoundCanvasTools,
   createCreateCanvasTool,
+  createGetCanvasTool,
   createListCanvasesTool,
   createOpenCanvasTool,
   CREATE_CANVAS_TOOL,
   DESKTOP_CANVAS_PROMPT,
+  GET_CANVAS_TOOL,
   LIST_CANVASES_TOOL,
   OPEN_CANVAS_TOOL,
 } from '../canvas/canvas-tools';
@@ -204,6 +206,14 @@ export function buildDesktopRegistry(deps: DesktopRegistryDeps): DesktopRegistry
       create: (ctx) => createSyncMediaTool(requireWeb(), ctx.conversationId, ctx.host.workspaceDir, deps.files),
     },
     ...shareFactory<DesktopToolHost>((ctx) => createBoundCanvasTools(requireCanvas(ctx)), CANVAS_ENTRIES),
+    {
+      name: GET_CANVAS_TOOL,
+      title: '画布：查看',
+      description: '查看当前画布的节点、连线与生成状态（只读）',
+      requires: ['canvas'],
+      promptSection: DESKTOP_CANVAS_PROMPT,
+      create: (ctx) => createGetCanvasTool(requireCanvas(ctx)),
+    },
     {
       name: LIST_CANVASES_TOOL,
       title: '画布：列出',

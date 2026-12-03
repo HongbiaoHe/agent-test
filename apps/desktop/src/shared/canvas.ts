@@ -20,5 +20,7 @@ export const CANVAS_INLINE_UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
 export const LIST_CANVASES_TOOL = 'list_canvases';
 export const CREATE_CANVAS_TOOL = 'create_canvas';
 export const OPEN_CANVAS_TOOL = 'open_canvas';
+/** 查看当前画布的节点与连线（只读；按需取最新状态，不依赖自动注入） */
+export const GET_CANVAS_TOOL = 'get_canvas';
 /** 对话里出画布卡片的工具 */
 export const CANVAS_CARD_TOOLS: readonly string[] = [CREATE_CANVAS_TOOL, OPEN_CANVAS_TOOL];

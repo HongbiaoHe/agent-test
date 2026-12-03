@@ -39,7 +39,7 @@ const CANVAS = [
   'merge_video_node',
   'set_clip_order',
 ];
-const CANVAS_BINDING = ['list_canvases', 'open_canvas', 'create_canvas'];
+const CANVAS_BINDING = ['get_canvas', 'list_canvases', 'open_canvas', 'create_canvas'];
 
 describe('desktop 工具注册表', () => {
   it('登记全部描述符（含没登录时的媒体工具）；目录可序列化、requires 齐全', () => {
@@ -70,6 +70,8 @@ describe('desktop 工具注册表', () => {
     for (const name of CANVAS) expect(byName[name]).toEqual(['canvas', 'canvas_write']);
     // 看产物是只读的：只读档位也能用
     expect(byName.inspect_node_media).toEqual(['canvas']);
+    // 查看当前画布是只读的：只读档位、没勾改画布工具的模式也能用
+    expect(byName.get_canvas).toEqual(['canvas']);
     expect(byName.list_canvases).toEqual(['canvas']);
     expect(byName.open_canvas).toEqual(['canvas']);
     expect(byName.create_canvas).toEqual(['canvas', 'canvas_write']);
