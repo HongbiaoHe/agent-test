@@ -536,7 +536,7 @@ export const rpcSchemas = {
     contentType: z.string().min(1).max(200),
     filename: z.string().min(1).max(255),
   }),
-  'canvas.aigcModels': z.object({ type: z.enum(['image', 'video']) }),
+  'canvas.aigcModels': z.object({ type: z.enum(['image', 'video', 'audio']) }),
   /** 画布视图打开 / 关闭：开始 / 停止转发这块画布的实时事件（canvas 事件） */
   'canvas.watch': z.object({ id }),
   'canvas.unwatch': z.object({ id }),

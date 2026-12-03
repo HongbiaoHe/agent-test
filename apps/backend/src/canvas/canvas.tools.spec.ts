@@ -62,11 +62,11 @@ describe('add_node 的 type 校验', () => {
 
   it('type 值非法：回一句话而不是抛异常（抛出去会把堆栈灌进对话历史、废掉一整轮）', async () => {
     // 越过 TS 的静态检查喂一个不存在的类型：这正是运行期要拦的那类输入
-    const bad = { type: 'audio_gen' } as unknown as { type: 'image_gen' };
+    const bad = { type: 'music_remix' } as unknown as { type: 'image_gen' };
     const out = await addNode!.invoke(bad);
     expect(applyOp).not.toHaveBeenCalled();
     const parsed = JSON.parse(out) as { error?: string };
-    expect(parsed.error).toContain('audio_gen');
+    expect(parsed.error).toContain('music_remix');
     expect(parsed.error).toContain('video_concat');
   });
 
@@ -152,7 +152,7 @@ describe('add_nodes 批量建节点', () => {
       nodes: [
         { type: 'image_gen', prompt: 'a' },
         { label: '漏了 type' },
-        { type: 'audio_gen' } as unknown as { type: 'image_gen' },
+        { type: 'music_remix' } as unknown as { type: 'image_gen' },
         { type: 'video_gen', prompt: 'b' },
       ],
     });
@@ -694,6 +694,176 @@ describe('set_node_model', () => {
  * add_node 建生成节点时就定模型与档位：校验同 set_node_model（参考素材按 0 算，节点刚建还没入边），
  * 合法才建、并把三个字段随 add_node 一起落；不合法一个节点都不建。
  */
+describe('音频生成节点（audio_gen）', () => {
+  it('建节点时定音频模型与音色：按 audio 校验，音色等音频档位不被丢掉', async () => {
+    const applyOp = jest.fn().mockResolvedValue({
+      patch: { op: 'add_node', node: { id: 'cmtjabc123456' } },
+      revision: 4,
+    });
+    const prepareNodeConfig = jest.fn().mockResolvedValue({
+      ok: true,
+      config: {
+        channel: 'minimax',
+        model: 'minimax-speech-2.8-hd',
+        params: { voice_id: 'Calm_Woman', speed: '1.1' },
+      },
+      dropped: { image: 0, video: 0, audio: 0 },
+    });
+    const tools = createCanvasTools(
+      { applyOp } as unknown as CanvasService,
+      { prepareNodeConfig } as unknown as MediaService,
+      { sessionId: 's1', userId: 'u1' },
+    );
+    const out = await tools
+      .find((t) => t.name === 'add_node')!
+      .invoke({
+        type: 'audio_gen',
+        label: '旁白',
+        prompt: '清晨，城市慢慢醒来。',
+        model: 'minimax-speech-2.8-hd',
+        params: { voice_id: 'Calm_Woman', speed: '1.1' },
+      });
+
+    // voice_id / speed 是音频维度：工具 schema 里没声明的话会在进 handler 之前被 zod 去掉
+    expect(prepareNodeConfig).toHaveBeenCalledWith('audio', {
+      model: 'minimax-speech-2.8-hd',
+      channel: undefined,
+      params: { voice_id: 'Calm_Woman', speed: '1.1' },
+      referenceCounts: { image: 0, video: 0, audio: 0 },
+    });
+    expect(applyOp).toHaveBeenCalledWith(
+      's1',
+      'agent',
+      expect.objectContaining({
+        op: 'add_node',
+        type: 'audio_gen',
+        prompt: '清晨，城市慢慢醒来。',
+        mediaModel: 'minimax-speech-2.8-hd',
+        mediaParams: { voice_id: 'Calm_Woman', speed: '1.1' },
+      }),
+    );
+    expect(JSON.parse(out)).toMatchObject({ revision: 4 });
+  });
+
+  function generateHarness(nodes: Record<string, unknown>[], edges: unknown[]) {
+    const applyOp = jest.fn().mockResolvedValue({ revision: 1 });
+    const createGeneration = jest
+      .fn()
+      .mockResolvedValue({ generationId: 'gen-a', versionId: 'ver-a' });
+    const prepareNodeConfig = jest.fn();
+    const tools = createCanvasTools(
+      {
+        applyOp,
+        agentSnapshot: jest.fn().mockResolvedValue({ nodes, edges }),
+        resolveNodeId: jest.fn().mockResolvedValue('n-audio'),
+      } as unknown as CanvasService,
+      { createGeneration, prepareNodeConfig } as unknown as MediaService,
+      { sessionId: 's1', userId: 'u1' },
+    );
+    return { tools, applyOp, createGeneration, prepareNodeConfig };
+  }
+  const audioNode = {
+    id: 'n-audio',
+    type: 'audio_gen',
+    prompt: '清晨，城市慢慢醒来。',
+    outputs: [],
+    mediaChannel: 'byteplus',
+    mediaModel: 'seed-audio-1.0',
+    mediaParams: { speech_rate: '0' },
+  };
+
+  it('触发生成：按 audio 类型提交，提示词取节点自己的，参考取入边的音频', async () => {
+    const voiceRef = {
+      id: 'n-voice',
+      type: 'audio_upload',
+      outputs: [{ type: 'audio', content: 'ver-voice' }],
+    };
+    const { tools, applyOp, createGeneration } = generateHarness(
+      [voiceRef, audioNode],
+      [{ source: 'n-voice', target: 'n-audio' }],
+    );
+    const out = await tools
+      .find((t) => t.name === 'generate_media_node')!
+      .invoke({ nodeId: 'n-audio' });
+
+    expect(createGeneration).toHaveBeenCalledWith(
+      's1',
+      'u1',
+      'audio',
+      '清晨，城市慢慢醒来。',
+      ['ver-voice'],
+      {
+        channel: 'byteplus',
+        model: 'seed-audio-1.0',
+        params: { speech_rate: '0' },
+      },
+    );
+    expect(applyOp).toHaveBeenCalledWith(
+      's1',
+      'agent',
+      expect.objectContaining({
+        op: 'update_node',
+        mediaGenerationId: 'gen-a',
+      }),
+    );
+    expect(JSON.parse(out)).toMatchObject({ generationId: 'gen-a' });
+  });
+
+  it('给已有音频节点换音色：按 audio 校验，上游参考数取自入边', async () => {
+    const voiceRef = {
+      id: 'n-voice',
+      type: 'audio_upload',
+      outputs: [{ type: 'audio', content: 'ver-voice' }],
+    };
+    const { tools, applyOp, prepareNodeConfig } = generateHarness(
+      [voiceRef, audioNode],
+      [{ source: 'n-voice', target: 'n-audio' }],
+    );
+    prepareNodeConfig.mockResolvedValue({
+      ok: true,
+      config: {
+        channel: 'byteplus',
+        model: 'seed-audio-1.0',
+        params: { speech_rate: '20' },
+      },
+      dropped: { image: 0, video: 0, audio: 0 },
+    });
+    await tools
+      .find((t) => t.name === 'set_node_model')!
+      .invoke({ nodeId: 'n-audio', params: { speech_rate: '20' } });
+
+    expect(prepareNodeConfig).toHaveBeenCalledWith(
+      'audio',
+      expect.objectContaining({
+        model: 'seed-audio-1.0',
+        params: { speech_rate: '20' },
+        referenceCounts: { image: 0, video: 0, audio: 1 },
+      }),
+    );
+    expect(applyOp).toHaveBeenCalledWith(
+      's1',
+      'agent',
+      expect.objectContaining({
+        op: 'update_node',
+        mediaParams: { speech_rate: '20' },
+      }),
+    );
+  });
+
+  it('模型目录：list_media_models 可以查 audio', async () => {
+    const agentModelCatalog = jest.fn().mockResolvedValue({ models: [] });
+    const tools = createCanvasTools(
+      {} as unknown as CanvasService,
+      { agentModelCatalog } as unknown as MediaService,
+      { sessionId: 's1', userId: 'u1' },
+    );
+    await tools
+      .find((t) => t.name === 'list_media_models')!
+      .invoke({ type: 'audio' });
+    expect(agentModelCatalog).toHaveBeenCalledWith('audio', 'u1');
+  });
+});
+
 describe('add_node 建时定模型', () => {
   function harness() {
     const applyOp = jest.fn().mockResolvedValue({

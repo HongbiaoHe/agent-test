@@ -55,7 +55,7 @@ export interface AigcMediaConfig {
 }
 
 export interface AigcCatalog {
-  type: 'image' | 'video';
+  type: 'image' | 'video' | 'audio';
   channels: AigcChannelModels[];
   /** 默认模型（目录第一个 + 各必填维度第一个取值）；目录为空时为 null */
   default: AigcMediaConfig | null;

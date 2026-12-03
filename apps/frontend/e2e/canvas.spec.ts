@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import type { CanvasMessage, CanvasSnapshot } from "@/lib/api";
+import type { AigcCatalog, CanvasMessage, CanvasSnapshot } from "@/lib/api";
 
 import { apiOk, loggedInAs, uniqueTag } from "./helpers";
 import {
@@ -78,7 +78,7 @@ async function addNodeAt(
   id: string,
   x: number,
   y: number,
-  typeLabel: "Image" | "Video",
+  typeLabel: "Image" | "Video" | "Audio",
 ): Promise<CanvasSnapshot["nodes"][number]> {
   const known = (await getCanvas(page, id)).nodes.map((n) => n.id);
   await page.mouse.click(x, y, { button: "right" });
@@ -355,6 +355,106 @@ test("build structure by hand: nodes, prompts, model settings, edge; survives re
   await expect(page.locator(".react-flow__node")).toHaveCount(1);
 
   await expectNoGeneration(page, id);
+});
+
+test("audio node by hand: prompt, audio model list, feeds a video node; survives reload", async ({
+  page,
+}) => {
+  const tag = uniqueTag();
+  const narration = `E2E the morning city slowly wakes up ${tag}`;
+  const id = await createCanvas(page, `E2E Audio ${tag}`);
+  createdCanvases.push(id);
+  await openCanvas(page, id, false);
+
+  // 右键菜单里有音频生成节点；建出来的是 audio_gen
+  const audio = await addNodeAt(page, id, 500, 500, "Audio");
+  expect(audio.type).toBe("audio_gen");
+  const audioCard = flowNode(page, audio.id);
+  const box = await stableBox(audioCard);
+  const video = await addNodeAt(page, id, box.x + box.width + 260, box.y + box.height / 2, "Video");
+
+  // 提示词：占位文字说明这里写要念的内容；写完落库
+  let panel = await selectNode(page, audio.id);
+  await expect(panel.getByLabel("Prompt")).toHaveAttribute("placeholder", /text to speak/i);
+  await panel.getByLabel("Prompt").fill(narration);
+  await expect.poll(() => expectNodeField(page, id, audio.id, "prompt")).toBe(narration);
+  await expect(panel.getByRole("button", { name: "Generate" })).toBeVisible();
+
+  // 模型区列的是音频模型（来自 /aigc/models?type=audio）；选一个，落在节点上
+  const catalog = await apiOk<AigcCatalog>(page, "/aigc/models?type=audio");
+  expect(catalog.type).toBe("audio");
+  const first = catalog.channels[0]?.models[0];
+  expect(first, "audio model catalog is empty").toBeDefined();
+  if (!first) return;
+  await expect(panel.getByTitle("Model")).not.toHaveText("");
+  await panel.getByTitle("Model").click();
+  // 默认模型的名字同时写在触发按钮上：列表里的那一项排在后面
+  await page
+    .getByRole("button", { name: first.display_name ?? first.model_alias, exact: true })
+    .last()
+    .click();
+  await expect.poll(() => expectNodeField(page, id, audio.id, "mediaModel")).toBe(first.model_alias);
+  await collapseComposer(page);
+
+  // 音频节点的出口连到生视频节点的入口：音频作为视频的参考素材
+  const from = await audioCard.locator(".react-flow__handle.source").boundingBox();
+  const to = await flowNode(page, video.id).locator(".react-flow__handle.target").boundingBox();
+  if (!from || !to) throw new Error("handles not found");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move((from.x + to.x) / 2, from.y + 40, { steps: 8 });
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await getCanvas(page, id)).edges.length).toBe(1);
+  const edge = (await getCanvas(page, id)).edges[0];
+  expect({ source: edge.source, target: edge.target }).toEqual({ source: audio.id, target: video.id });
+
+  // 刷新后都还在
+  await page.reload();
+  await waitCanvasReady(page);
+  const snap = await getCanvas(page, id);
+  expect(snap.nodes.find((n) => n.id === audio.id)).toMatchObject({
+    type: "audio_gen",
+    prompt: narration,
+    mediaModel: first.model_alias,
+  });
+  await expect(flowNode(page, audio.id)).toBeVisible();
+  await expect(flowEdge(page, edge.id)).toBeVisible();
+  panel = await selectNode(page, audio.id);
+  await expect(panel.getByLabel("Prompt")).toHaveValue(narration);
+});
+
+// 这一条会产生一次「测试模式」生成：不调生成服务、不花额度，产物是本地的占位音频。
+// 画布不进 createdCanvases（afterEach 对那里的画布断言「没有任何生成」）；页面本身不发生成请求（经接口触发）。
+test("audio node in test mode: placeholder clip is generated and plays on the card", async ({ page }) => {
+  const tag = uniqueTag();
+  const id = await createCanvas(page, `E2E Audio Mock ${tag}`);
+  // 这个环境关了测试模式（CANVAS_MOCK_MEDIA_ENABLED=false）就跳过：真实生成要花额度，不在这里跑
+  test.skip(!(await getCanvas(page, id)).mockMediaAvailable, "canvas test mode is disabled in this environment");
+  await apiOk(page, `/canvas/${id}`, { method: "PATCH", body: { mockMedia: true } });
+  expect((await getCanvas(page, id)).mockMedia).toBe(true);
+  await openCanvas(page, id, false);
+
+  const audio = await addNodeAt(page, id, 500, 500, "Audio");
+  const panel = await selectNode(page, audio.id);
+  await panel.getByLabel("Prompt").fill(`E2E narration ${tag}`);
+  await expect.poll(() => expectNodeField(page, id, audio.id, "prompt")).toBe(`E2E narration ${tag}`);
+  await collapseComposer(page);
+
+  await apiOk(page, `/canvas/${id}/nodes/${audio.id}/generate`, { method: "POST" });
+  await expect
+    .poll(() => expectNodeField(page, id, audio.id, "mediaStatus"), { timeout: 90_000 })
+    .toBe("done");
+  const done = (await getCanvas(page, id)).nodes.find((n) => n.id === audio.id);
+  expect(done?.mediaMock).toBe(true);
+  expect(done?.outputs).toEqual([{ type: "audio", content: done?.mediaVersionId }]);
+  // 卡片上出现播放器，并且真的载入了一段音频
+  const player = flowNode(page, audio.id).locator("audio");
+  await expect(player).toBeVisible({ timeout: 30_000 });
+  await expect
+    .poll(() => player.evaluate((el) => (el instanceof HTMLAudioElement ? el.duration : 0)), { timeout: 30_000 })
+    .toBeGreaterThan(1);
+  await resetCanvas(page, id);
 });
 
 // agent 动作动画：画布被 agent 占用期间，它新建的节点由一枚鼠标拉开；它更新的节点、接上的线，

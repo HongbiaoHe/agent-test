@@ -110,6 +110,25 @@ test('画布：列表新建 → 改名 → 右侧对话里本机 agent 建节点
     await expect(view.getByTestId('canvas-lock-status')).toHaveCount(0, { timeout: 20_000 });
     await expect(view.locator('.react-flow__node')).toHaveCount(2);
 
+    // 3c) 音频生成节点：agent 先查音频模型，再建 audio_gen 与 video_gen，把音频连给视频当参考。只搭结构，不生成
+    await input.fill(
+      '分三步做：第一步调用 list_media_models 查看 type 为 audio 的模型；第二步用 add_nodes 一次新建一个 audio_gen 节点（标题「旁白」，提示词写一句中文旁白）和一个 video_gen 节点（标题「成片」，提示词随便写一句英文）；第三步用 connect_nodes 把「旁白」连到「成片」。只建节点和连线，绝对不要触发生成，也不要问我。',
+    );
+    await input.press('Enter');
+    await expect(view.locator('.react-flow__node-audio_gen')).toHaveCount(1, { timeout: 150_000 });
+    // agent 接线：新连线描一遍光
+    await expect(view.getByTestId('agent-edge').first()).toBeVisible({ timeout: 150_000 });
+    expect(await waitTurn(page, { approve: false }), '建音频节点与连线不需要审批').toBe(0);
+    await expect(view.locator('.react-flow__node-audio_gen')).toContainText('旁白');
+    await expect(view.locator('.react-flow__node-video_gen')).toContainText('成片');
+    await expect(view.locator('.react-flow__node')).toHaveCount(4);
+    // 音频 → 视频的连线被接受（端口契约：audio_gen 产出 audio，video_gen 收 audio）
+    await expect(view.locator('.react-flow__edge')).toHaveCount(2, { timeout: 30_000 });
+    // 工具调用收在活动组里：展开这一轮的步骤，确认 agent 真的查过音频模型
+    await panel.getByText(/用时 .* 步/).last().click();
+    await expect(panel.getByText('list_media_models', { exact: true }).last()).toBeVisible();
+    await page.screenshot({ path: join(screens, 'canvas-2c-audio-node.png') });
+
     // 4) 返回对话：右侧对话栏的那个对话出现在侧栏，带着本轮的工具调用
     await view.getByRole('button', { name: '返回对话' }).click();
     await expect(page.locator('main[data-view^="chat:"]')).toBeVisible();

@@ -9,7 +9,9 @@ import {
   clampNodeLabel,
   collectGenerationInputs,
   collectVideoSources,
+  GEN_NODE_MEDIA,
   isCanvasNodeType,
+  isGenNodeType,
   isInFlight,
   isUploadNodeType,
   resolveNodeIdIn,
@@ -23,7 +25,7 @@ import {
   type CanvasOpInput,
 } from '@agent-test/canvas-schema';
 import { z } from 'zod';
-import { mediaParamsSchema } from '../media/media-tools';
+import { nodeParamsSchema } from '../media/media-tools';
 
 /**
  * 画布操作工具（服务端画布 agent 与 desktop 本机 agent 共用）。工具名、入参、说明、校验与批内排序都在这里；
@@ -73,7 +75,7 @@ export interface CanvasToolBackend {
     filename: string;
   } | null>;
   prepareNodeConfig(
-    type: 'image' | 'video',
+    type: CanvasIoType,
     req: {
       model?: string;
       channel?: string;
@@ -83,7 +85,7 @@ export interface CanvasToolBackend {
   ): Promise<CanvasNodeConfigResult>;
   /** 发起一次生成；业务拒绝（引用非法、测试模式被禁用等）返回 { error }，不抛 */
   createGeneration(input: {
-    type: 'image' | 'video';
+    type: CanvasIoType;
     prompt: string;
     referenceVersionIds?: string[];
     config: Partial<CanvasNodeConfig>;
@@ -92,8 +94,8 @@ export interface CanvasToolBackend {
   createConcat(
     sourceVersionIds: string[],
   ): Promise<{ generationId: string } | { error: unknown }>;
-  /** 生图 / 生视频模型目录（同 list_media_models） */
-  modelCatalog(type: 'image' | 'video'): Promise<unknown>;
+  /** 生图 / 生视频 / 生音频模型目录（同 list_media_models） */
+  modelCatalog(type: CanvasIoType): Promise<unknown>;
   /**
    * 节点产物的理解结果（图 / 视频 / 音频 → 文字描述，模型不必能看图）。按需分析、按版本缓存，
    * 只认这块画布节点上挂着的版本；没分析过的现分析并等一小会，等不到回 pending。
@@ -257,8 +259,9 @@ export class CanvasUnavailableError extends Error {}
 export function createCanvasTools(
   resolve: CanvasBackendResolver,
 ): StructuredToolInterface[] {
-  // 注：不提供 get_canvas 工具——画布状态（节点/连线/安全区）由 canvas-state-middleware 自动注入对话，
-  // agent 直接读消息即可。
+  // 注：这套共用工具里不提供 get_canvas——画布状态（节点/连线/安全区）由 canvas-state-middleware 自动注入对话，
+  // agent 直接读消息即可。desktop 的注入是有条件的（模式勾了改画布的工具才注入），所以它另有自己的 get_canvas
+  // 按需读取（见 apps/desktop/src/agent-host/canvas/canvas-tools.ts）。
   const backend = async (): Promise<CanvasToolBackend> => {
     const b = await resolve();
     if (typeof b === 'string') throw new CanvasUnavailableError(b);
@@ -406,7 +409,7 @@ export function createCanvasTools(
       .string()
       .optional()
       .describe(
-        '节点类型（必填）：image_upload 上传图片 / video_upload 上传视频 / audio_upload 上传音频 / image_gen 生图 / video_gen 生视频 / video_concat 视频拼接',
+        '节点类型（必填）：image_upload 上传图片 / video_upload 上传视频 / audio_upload 上传音频 / image_gen 生图 / video_gen 生视频 / audio_gen 生音频（配音、旁白、音乐）/ video_concat 视频拼接',
       ),
     label: z
       .string()
@@ -415,7 +418,9 @@ export function createCanvasTools(
     prompt: z
       .string()
       .optional()
-      .describe('生成提示词（image_gen / video_gen 专有）'),
+      .describe(
+        '生成提示词（image_gen / video_gen / audio_gen 专有；audio_gen 的提示词就是要念的文本或要生成的声音描述）',
+      ),
     model: z
       .string()
       .optional()
@@ -426,7 +431,7 @@ export function createCanvasTools(
       .string()
       .optional()
       .describe('生成节点专有：渠道（同名模型出现在多个渠道时才需要指定）'),
-    params: mediaParamsSchema,
+    params: nodeParamsSchema,
     versionId: z
       .string()
       .optional()
@@ -506,14 +511,15 @@ export function createCanvasTools(
       | { channel: string; model: string; params: Record<string, string> }
       | undefined;
     if (model !== undefined || channel !== undefined || params !== undefined) {
-      if (type !== 'image_gen' && type !== 'video_gen') {
+      if (!isGenNodeType(type)) {
         return {
-          error: 'model / channel / params 只用于 image_gen / video_gen',
+          error:
+            'model / channel / params 只用于 image_gen / video_gen / audio_gen',
         };
       }
       const r = await (
         await backend()
-      ).prepareNodeConfig(type === 'video_gen' ? 'video' : 'image', {
+      ).prepareNodeConfig(GEN_NODE_MEDIA[type], {
         model,
         channel,
         params,
@@ -556,7 +562,7 @@ export function createCanvasTools(
     {
       name: 'add_node',
       description:
-        '在画布上新建一个节点。type：image_upload / video_upload / audio_upload(用户上传的图片 / 视频 / 音频) | image_gen(生图) | video_gen(生视频) | video_concat(把多段上游视频按顺序拼成一条)。生成节点的提示词直接写在它自己的 prompt 参数里，模型与档位用 model / params 在建节点时一并定好（不传就是默认模型的默认档位）；不合法时返回 error=invalid_params 与 issues，节点不会被创建，按 issues 修正后重试。要把用户在对话里发的附件放上画布：建对应类型的上传节点并传 versionId（取自用户消息的「[附件]」清单）；不传 versionId 的上传节点是空的，等用户自己在卡片上传文件。x/y 为画布坐标（按工作流从左到右布局，纵向错开避免重叠）。返回 nodeId。要建 2 个及以上节点用 add_nodes。',
+        '在画布上新建一个节点。type：image_upload / video_upload / audio_upload(用户上传的图片 / 视频 / 音频) | image_gen(生图) | video_gen(生视频) | audio_gen(生音频：配音 / 旁白 / 音乐) | video_concat(把多段上游视频按顺序拼成一条)。生成节点的提示词直接写在它自己的 prompt 参数里，模型与档位用 model / params 在建节点时一并定好（不传就是默认模型的默认档位）；不合法时返回 error=invalid_params 与 issues，节点不会被创建，按 issues 修正后重试。要把用户在对话里发的附件放上画布：建对应类型的上传节点并传 versionId（取自用户消息的「[附件]」清单）；不传 versionId 的上传节点是空的，等用户自己在卡片上传文件。x/y 为画布坐标（按工作流从左到右布局，纵向错开避免重叠）。返回 nodeId。要建 2 个及以上节点用 add_nodes。',
       schema: addNodeSchema,
     },
   );
@@ -602,7 +608,9 @@ export function createCanvasTools(
     prompt: z
       .string()
       .optional()
-      .describe('生成提示词（image_gen / video_gen 专有）'),
+      .describe(
+        '生成提示词（image_gen / video_gen / audio_gen 专有；audio_gen 的提示词就是要念的文本或要生成的声音描述）',
+      ),
     x: z.number().optional().describe('新的画布 x 坐标'),
     y: z.number().optional().describe('新的画布 y 坐标'),
   });
@@ -717,7 +725,7 @@ export function createCanvasTools(
     {
       name: 'connect_nodes',
       description:
-        '用有向连线连接两个节点（sourceId → targetId，表示 source 是 target 的上游输入）。连向同一节点的多条线按连接先后排序（同一步里按调用先后）：拼接节点的顺序就是成片顺序，生成节点的顺序就是参考素材编号，所以要按叙事顺序连。入边只提供**参考素材**——提示词是生成节点自己的 prompt 字段，不靠连线。类型契约：image_upload / video_upload / audio_upload 分别输出 image / video / audio；image_gen 接受 image 输出 image；video_gen 接受 image/video/audio 输出 video（各类型能用几个看节点所选模型，超出的不会提交）；video_concat 只吃 video。上传节点没有输入端口，任何指向它的连线都会被拒绝。',
+        '用有向连线连接两个节点（sourceId → targetId，表示 source 是 target 的上游输入）。连向同一节点的多条线按连接先后排序（同一步里按调用先后）：拼接节点的顺序就是成片顺序，生成节点的顺序就是参考素材编号，所以要按叙事顺序连。入边只提供**参考素材**——提示词是生成节点自己的 prompt 字段，不靠连线。类型契约：image_upload / video_upload / audio_upload 分别输出 image / video / audio；image_gen 接受 image 输出 image；video_gen 接受 image/video/audio 输出 video（各类型能用几个看节点所选模型，超出的不会提交）；audio_gen 接受 audio（参考音色）或 image（按画面配旁白）输出 audio，两者不能同时用——连了参考音频就不带图；video_concat 只吃 video。上传节点没有输入端口，任何指向它的连线都会被拒绝。',
       schema: z.object({ sourceId: z.string(), targetId: z.string() }),
     },
   );
@@ -750,9 +758,9 @@ export function createCanvasTools(
         if (!node) {
           return JSON.stringify({ error: '节点不存在', nodeId });
         }
-        if (node.type !== 'image_gen' && node.type !== 'video_gen') {
+        if (!isGenNodeType(node.type)) {
           return JSON.stringify({
-            error: '只有 image_gen / video_gen 节点可触发生成',
+            error: '只有 image_gen / video_gen / audio_gen 节点可触发生成',
             type: node.type,
           });
         }
@@ -791,7 +799,7 @@ export function createCanvasTools(
           }
         }
 
-        const type = node.type === 'video_gen' ? 'video' : 'image';
+        const type = GEN_NODE_MEDIA[node.type];
         const created = await (
           await backend()
         ).createGeneration({
@@ -830,7 +838,7 @@ export function createCanvasTools(
     {
       name: 'generate_media_node',
       description:
-        '触发某个 image_gen / video_gen 节点的实际生成（异步）。提示词取**该节点自己的 prompt 字段**（用 add_node / update_node 写上去），没写就会报错；模型与档位取节点上设好的那份（要换用 set_node_model，没设过用默认模型）；参考素材取自入边上游的图片 / 视频 / 音频（生成的与上传的都算，按入边顺序；超出所选模型上限的不会提交）。上游还在排队 / 生成中也可以直接触发：本节点会等它们出结果再开始（数量见返回值 pendingInputs）。同一步里一起调用的 generate_media_node / merge_video_node 会自动按连线依赖排序，所以整条多层工作流可以在一步里全部触发；上游既没在同一步触发、之前也没触发过（或失败了）会报错。触发后立即返回 queued，卡片状态自动更新，不要重复触发同一节点。',
+        '触发某个 image_gen / video_gen / audio_gen 节点的实际生成（异步）。提示词取**该节点自己的 prompt 字段**（用 add_node / update_node 写上去），没写就会报错；模型与档位取节点上设好的那份（要换用 set_node_model，没设过用默认模型）；参考素材取自入边上游的图片 / 视频 / 音频（生成的与上传的都算，按入边顺序；超出所选模型上限的不会提交）。上游还在排队 / 生成中也可以直接触发：本节点会等它们出结果再开始（数量见返回值 pendingInputs）。同一步里一起调用的 generate_media_node / merge_video_node 会自动按连线依赖排序，所以整条多层工作流可以在一步里全部触发；上游既没在同一步触发、之前也没触发过（或失败了）会报错。触发后立即返回 queued，卡片状态自动更新，不要重复触发同一节点。',
       schema: z.object({ nodeId: z.string() }),
     },
   );
@@ -841,10 +849,14 @@ export function createCanvasTools(
     {
       name: 'list_media_models',
       description:
-        '查询当前可用的生图 / 生视频模型及每个模型支持的档位（画幅比例、清晰度、时长、音频等可选值，参考图 / 参考视频 / 参考音频数量上限，参数之间的约束规则 rules，用途提示 hint）。' +
+        '查询当前可用的生图 / 生视频 / 生音频模型及每个模型支持的档位（画幅比例、清晰度、时长、音色等可选值或取值区间，参考图 / 参考视频 / 参考音频数量上限，参数之间的约束规则 rules，用途提示 hint）。' +
         '给节点换模型或改档位（set_node_model）前用它确认模型名与可选值。目录可能随时增减模型，以本工具返回为准。',
       schema: z.object({
-        type: z.enum(['image', 'video']).describe('image 生图 / video 生视频'),
+        type: z
+          .enum(['image', 'video', 'audio'])
+          .describe(
+            'image 生图 / video 生视频 / audio 生音频（配音、旁白、音乐）',
+          ),
       }),
     },
   );
@@ -862,13 +874,13 @@ export function createCanvasTools(
       if (!node) {
         return JSON.stringify({ error: '节点不存在', nodeId });
       }
-      if (node.type !== 'image_gen' && node.type !== 'video_gen') {
+      if (!isGenNodeType(node.type)) {
         return JSON.stringify({
-          error: '只有 image_gen / video_gen 节点有模型可设',
+          error: '只有 image_gen / video_gen / audio_gen 节点有模型可设',
           type: node.type,
         });
       }
-      const type = node.type === 'video_gen' ? 'video' : 'image';
+      const type = GEN_NODE_MEDIA[node.type];
       // 不传 model = 保持节点现有模型、只改档位（节点没设过就是默认模型）
       const r = await (
         await backend()
@@ -914,7 +926,7 @@ export function createCanvasTools(
     {
       name: 'set_node_model',
       description:
-        '给**已有的** image_gen / video_gen 节点改生成模型与档位（画幅比例、清晰度、时长、音频等），与用户在卡片上选模型等效；新建节点时直接用 add_node 的 model / params 定好，不必建完再改。' +
+        '给**已有的** image_gen / video_gen / audio_gen 节点改生成模型与档位（画幅比例、清晰度、时长、音色等），与用户在卡片上选模型等效；新建节点时直接用 add_node 的 model / params 定好，不必建完再改。' +
         '用户点名了模型或档位（如「换 seedance 2.0」「生成 16:9」）就用它改，不要让用户自己去卡片上改。' +
         '不传 model 表示保持节点当前模型、只改档位；params 只传要指定的维度，没传的必填项自动取第一个值。' +
         '不合法时返回 error=invalid_params 与 issues（含 allowed 可选值），按 issues 修正后重试。改完后需要出片再调 generate_media_node。',
@@ -930,7 +942,7 @@ export function createCanvasTools(
           .string()
           .optional()
           .describe('渠道（同名模型出现在多个渠道时才需要指定）'),
-        params: mediaParamsSchema,
+        params: nodeParamsSchema,
       }),
     },
   );

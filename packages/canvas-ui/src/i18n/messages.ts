@@ -16,6 +16,7 @@ const en = {
     audio_upload: "Audio upload",
     image_gen: "Image",
     video_gen: "Video",
+    audio_gen: "Audio",
     video_concat: "Merge",
   } satisfies Record<CanvasNodeType, string>,
   /** 端口上流动的资源类型（小写，嵌进句子里用） */
@@ -130,6 +131,7 @@ const en = {
     collapse: "Collapse",
     promptAria: "Prompt",
     promptPlaceholder: "Describe what to generate…",
+    audioPromptPlaceholder: "The text to speak, or the sound to generate…",
   },
   mediaDialog: {
     description: "Full-size preview of this node's output",
@@ -219,6 +221,7 @@ const zhCN: CanvasMessages = {
     audio_upload: "上传音频",
     image_gen: "图片",
     video_gen: "视频",
+    audio_gen: "音频",
     video_concat: "拼接",
   },
   ioType: {
@@ -328,6 +331,7 @@ const zhCN: CanvasMessages = {
     collapse: "收起",
     promptAria: "提示词",
     promptPlaceholder: "描述你想生成的内容…",
+    audioPromptPlaceholder: "要念的文本，或想生成的声音…",
   },
   mediaDialog: {
     description: "这个节点产出内容的大图预览",
@@ -410,6 +414,7 @@ const zhHant: CanvasMessages = {
     audio_upload: "上傳音訊",
     image_gen: "圖片",
     video_gen: "影片",
+    audio_gen: "音訊",
     video_concat: "拼接",
   },
   ioType: {
@@ -519,6 +524,7 @@ const zhHant: CanvasMessages = {
     collapse: "收合",
     promptAria: "提示詞",
     promptPlaceholder: "描述你想生成的內容…",
+    audioPromptPlaceholder: "要唸的文字，或想生成的聲音…",
   },
   mediaDialog: {
     description: "這個節點產出內容的大圖預覽",

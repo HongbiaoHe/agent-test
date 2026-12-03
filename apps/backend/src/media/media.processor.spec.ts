@@ -17,13 +17,18 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StreamService } from '../events/stream.service';
 import { AigcService } from '../aigc/aigc.service';
 import { concatVideos } from './video-concat';
-import { renderMockImage, renderMockVideo } from './mock-media';
+import {
+  renderMockAudio,
+  renderMockImage,
+  renderMockVideo,
+} from './mock-media';
 
 // 拼接测试不真跑 ffmpeg：只验证喂给它的源文件路径与内容
 jest.mock('./video-concat', () => ({ concatVideos: jest.fn() }));
 // 模拟生成不真渲染、不真等：只验证喂给渲染的内容与收尾
 jest.mock('./mock-media', (): typeof import('./mock-media') => ({
   ...jest.requireActual<typeof import('./mock-media')>('./mock-media'),
+  renderMockAudio: jest.fn(),
   renderMockImage: jest.fn(),
   renderMockVideo: jest.fn(),
   abortableSleep: jest.fn().mockResolvedValue(undefined),
@@ -634,12 +639,14 @@ describe('MediaProcessor.process（concat）', () => {
 });
 
 describe('MediaProcessor.process（mock）', () => {
+  // 标成通用的参数表：音频版本的参数里没有 aspect_ratio
+  const videoParams: Record<string, string> = { aspect_ratio: '9:16' };
   const versionRow = {
     id: 'v9',
     prompt: '晨光里旋转的矿泉水',
     model: 'seedance-2',
     channel: 'byteplus',
-    params: { aspect_ratio: '9:16' },
+    params: videoParams,
     referenceVersionIds: ['r1'],
     mock: true,
     generation: { id: 'g9', conversationId: 'c1', type: 'video' },
@@ -697,6 +704,52 @@ describe('MediaProcessor.process（mock）', () => {
   });
 
   afterEach(() => jest.clearAllMocks());
+
+  it('音频生成节点：不调 aigc，出一段占位音频（不渲染画面），落本地 wav 并推 done', async () => {
+    const audioVersion = {
+      ...versionRow,
+      id: 'va',
+      prompt: '清晨，城市慢慢醒来。',
+      model: 'seed-audio-1.0',
+      params: {},
+      referenceVersionIds: [],
+      generation: { id: 'ga', conversationId: 'c1', type: 'audio' },
+    };
+    mockPrisma.mediaVersion.findUnique.mockImplementationOnce(() =>
+      Promise.resolve(audioVersion),
+    );
+    prepareSubmission.mockResolvedValueOnce({
+      config: { channel: 'byteplus', model: 'seed-audio-1.0', params: {} },
+      references: [],
+      kept: [],
+    });
+
+    await processor.process({
+      name: 'generate',
+      data: { versionId: 'va' },
+    } as Job<{ versionId: string }>);
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(mockMedia.settleFailed).not.toHaveBeenCalled();
+    expect(prepareSubmission).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'audio', references: [] }),
+    );
+    expect(renderMockAudio).toHaveBeenCalledWith(
+      expect.stringContaining('va.wav'),
+      4,
+      expect.anything(),
+    );
+    expect(renderMockImage).not.toHaveBeenCalled();
+    expect(renderMockVideo).not.toHaveBeenCalled();
+    expect(mockPrisma.mediaVersion.update).toHaveBeenLastCalledWith({
+      where: { id: 'va' },
+      data: expect.objectContaining({
+        status: 'done',
+        filePath: 'va.wav',
+        model: 'seed-audio-1.0',
+      }),
+    });
+  });
 
   it('不调 aigc：等上游就绪 → 按真实规则收窄 → 渲染占位视频 → 落本地文件并推 done', async () => {
     await processor.process({

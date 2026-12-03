@@ -29,7 +29,7 @@ export interface CanvasPlatform {
    * 某类生成节点的可选模型目录（GET /aigc/models?type= 的返回形状）。
    * 包内经 react-query 缓存（queryKey ["aigc-models", type]，5 分钟），宿主须在外层挂 QueryClientProvider。
    */
-  listAigcModels(type: "image" | "video"): Promise<AigcCatalog>;
+  listAigcModels(type: "image" | "video" | "audio"): Promise<AigcCatalog>;
 }
 
 const CanvasPlatformContext = createContext<CanvasPlatform | null>(null);

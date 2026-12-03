@@ -33,6 +33,68 @@ describe('video_concat 的端口契约', () => {
  * text 节点下线后的端口契约：入边只提供参考素材，提示词是生成节点自己的 prompt 字段。
  * 锁住它，免得哪天又把 'text' 加回 inputs、让「提示词靠连线」悄悄复活。
  */
+describe('音频生成节点（audio_gen）的端口契约', () => {
+  it('收参考音频或图片，产出音频', () => {
+    expect(CANVAS_NODE_IO.audio_gen).toEqual({
+      inputs: ['audio', 'image'],
+      outputs: ['audio'],
+    });
+  });
+
+  it('上游可以是上传 / 生成的音频与图片；视频不行', () => {
+    expect(canConnectNodeTypes('audio_upload', 'audio_gen')).toBe(true);
+    expect(canConnectNodeTypes('audio_gen', 'audio_gen')).toBe(true);
+    expect(canConnectNodeTypes('image_upload', 'audio_gen')).toBe(true);
+    expect(canConnectNodeTypes('image_gen', 'audio_gen')).toBe(true);
+    expect(canConnectNodeTypes('video_gen', 'audio_gen')).toBe(false);
+    expect(canConnectNodeTypes('video_concat', 'audio_gen')).toBe(false);
+  });
+
+  it('产出的音频只能给收音频的节点：生视频（当参考）与另一个音频节点', () => {
+    expect(canConnectNodeTypes('audio_gen', 'video_gen')).toBe(true);
+    expect(canConnectNodeTypes('audio_gen', 'image_gen')).toBe(false);
+    expect(canConnectNodeTypes('audio_gen', 'video_concat')).toBe(false);
+    expect(canConnectNodeTypes('audio_gen', 'audio_upload')).toBe(false);
+  });
+
+  it('生视频节点收集参考时，生成的音频与上传的音频一样算 audio', () => {
+    const nodes = [
+      {
+        id: 'narration',
+        label: null,
+        type: 'audio_gen' as const,
+        outputs: [{ type: 'audio' as const, content: 'ver-narration' }],
+        mediaStatus: 'done',
+        mediaVersionId: 'ver-narration',
+      },
+      {
+        id: 'shot',
+        label: null,
+        type: 'image_gen' as const,
+        outputs: [{ type: 'image' as const, content: 'ver-shot' }],
+        mediaStatus: 'done',
+        mediaVersionId: 'ver-shot',
+      },
+      {
+        id: 'video',
+        label: null,
+        type: 'video_gen' as const,
+        outputs: [],
+        mediaStatus: null,
+        mediaVersionId: null,
+      },
+    ];
+    const edges = [
+      { source: 'shot', target: 'video' },
+      { source: 'narration', target: 'video' },
+    ];
+    const r = collectGenerationInputs(nodes, edges, 'video');
+    expect(r.referenceVersionIds).toEqual(['ver-shot', 'ver-narration']);
+    expect(r.referenceCounts).toEqual({ image: 1, video: 0, audio: 1 });
+    expect(r.missingInputs).toEqual([]);
+  });
+});
+
 describe('生成节点的端口契约（text 节点下线后）', () => {
   it('入边只收图片/视频/音频，不再有 text 通道', () => {
     expect(CANVAS_NODE_IO.image_gen).toEqual({

@@ -1,4 +1,4 @@
-import type { CanvasEdgeDto, CanvasNodeDto, CanvasPatch } from './types';
+import { type CanvasEdgeDto, type CanvasNodeDto, type CanvasPatch, isGenNodeType } from './types';
 
 /** 客户端的画布投影：快照为基底，canvas_patch 增量逐个应用（见 applyPatch）。 */
 export interface CanvasState {
@@ -75,7 +75,7 @@ function upsertNode(
   // 只有生成节点的 outputs 依赖 media JOIN，patch 里恒为空 → 沿用旧值，避免闪回「未生成」。
   // 上传节点的 add/update patch 后端都带了 media JOIN，patch 里就是准的，不能兜底
   // （否则换文件后 outputs 卡在旧值不清）。
-  const joinDerived = node.type === 'image_gen' || node.type === 'video_gen';
+  const joinDerived = isGenNodeType(node.type);
   next[idx] = {
     ...node,
     // update_node 的 patch 不带 media 字段（快照才 JOIN）；保留已有状态，避免闪回 null

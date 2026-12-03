@@ -36,6 +36,7 @@ const ORDER: CanvasNodeType[] = [
   "video_upload",
   "audio_upload",
   "image_gen",
+  "audio_gen",
   "video_gen",
   "video_concat",
 ];

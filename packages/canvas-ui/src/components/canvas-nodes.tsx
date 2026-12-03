@@ -34,6 +34,7 @@ import {
   canConnectNodeTypes,
   isUploadNodeType,
   UPLOAD_NODE_ASSET,
+  type CanvasGenNodeType,
   type CanvasIoType,
   type CanvasNodeDto,
   type CanvasNodeType,
@@ -1180,8 +1181,12 @@ function AudioUploadNode({ data, selected, dragging }: NodeProps) {
   );
 }
 
+/** 音频生成节点没出片时的占位框：没有画面，给一条扁的框（宽 / 高） */
+const AUDIO_PLACEHOLDER_ASPECT = 4;
+
 /**
- * 生图 / 生视频节点共用一套实现——两者的差别只有类型、素材种类与占位比例。
+ * 生图 / 生视频 / 生音频节点共用一套实现——差别只有类型、素材种类与占位比例；
+ * 音频没有画面：出片后是一条播放器（同上传音频），没有「看大图」。
  *
  * 状态语言（按 mediaStatus）：出片即以片为主，没出片就一行状态条说清卡在哪一步，
  * 失败时给「Retry」直接重发同一版（沿用上一版的提示词与参考图，见后端 regenerate）。
@@ -1196,8 +1201,8 @@ function MediaGenNode({
   data: NodeData;
   selected: boolean;
   dragging: boolean;
-  nodeType: "image_gen" | "video_gen";
-  kind: "image" | "video";
+  nodeType: CanvasGenNodeType;
+  kind: CanvasIoType;
 }) {
   const t = useCanvasT();
   const { resolveInputs, retryMedia, readOnly } =
@@ -1213,9 +1218,14 @@ function MediaGenNode({
   );
   // 空态 / 骨架按当前生效的画幅占位（没有画幅这一维或自适应时 16:9）。
   // 模型目录还没拉到时先用节点自己存的画幅：否则一打开画布，卡片先按 16:9 摆、目录到了再变形
-  const aspect = placeholderAspect(
-    resolved?.values.aspect_ratio ?? data.mediaParams?.aspect_ratio,
-  );
+  const aspect =
+    kind === "audio"
+      ? AUDIO_PLACEHOLDER_ASPECT
+      : placeholderAspect(
+          resolved?.values.aspect_ratio ?? data.mediaParams?.aspect_ratio,
+        );
+  // 骨架的占位：音频用骨架自己的固定高度（不按比例），与出片后的播放器差不多高
+  const skeletonAspect = kind === "audio" ? undefined : aspect;
   // 提示词是这个节点自己的字段（入边只提供参考图）
   const prompt = data.prompt?.trim() ?? "";
   const title = data.label?.trim() || t.nodeType[nodeType];
@@ -1245,21 +1255,28 @@ function MediaGenNode({
   // 资产在途同样只留画面位：先露出标题 / 提示词、出片时再收起，卡片会先高后矮地跳一下
   const mediaOnly = !(done && asset.status === "error");
   // 出片后的画框比例：这个版本量过真实比例就用它，否则按画幅参数
-  const resultAspect = (done && knownAspect(data.mediaVersionId)) || aspect;
+  const resultAspect =
+    kind === "audio"
+      ? undefined
+      : (done && knownAspect(data.mediaVersionId)) || aspect;
 
   let hero: React.ReactNode = null;
   if (done) {
     hero =
       asset.status === "ready" ? (
-        <HeroMedia
-          url={asset.url}
-          versionId={data.mediaVersionId}
-          aspect={aspect}
-          kind={kind}
-          title={title}
-          onZoom={() => setZoom(true)}
-          mock={data.mediaMock}
-        />
+        kind === "audio" ? (
+          <AudioHero url={asset.url} title={title} />
+        ) : (
+          <HeroMedia
+            url={asset.url}
+            versionId={data.mediaVersionId}
+            aspect={aspect}
+            kind={kind}
+            title={title}
+            onZoom={() => setZoom(true)}
+            mock={data.mediaMock}
+          />
+        )
       ) : asset.status === "error" ? (
         <HeroLoadError onRetry={asset.retry} />
       ) : (
@@ -1276,11 +1293,13 @@ function MediaGenNode({
         kind={kind}
         state={data.mediaStatus}
         full
-        aspect={aspect}
+        aspect={skeletonAspect}
       />
     );
   } else if (data.mediaStatus === "paused") {
-    hero = <HeroSkeleton kind={kind} state="paused" full aspect={aspect} />;
+    hero = (
+      <HeroSkeleton kind={kind} state="paused" full aspect={skeletonAspect} />
+    );
   } else {
     // 没出过片（或失败 / 取消）：按当前画幅摆一块空画框；失败 / 取消时框里给一句状态和 Retry
     const cancelled = data.mediaStatus === "cancelled";
@@ -1319,11 +1338,13 @@ function MediaGenNode({
       <MediaControlButton nodeId={data.id} status={data.mediaStatus} />
       {asset.status === "ready" && (
         <>
-          <CanvasToolbarButton
-            label={kind === "video" ? t.actions.playFullSize : t.actions.viewFullSize}
-            icon={<Maximize2 className="size-3.5" />}
-            onClick={() => setZoom(true)}
-          />
+          {kind !== "audio" && (
+            <CanvasToolbarButton
+              label={kind === "video" ? t.actions.playFullSize : t.actions.viewFullSize}
+              icon={<Maximize2 className="size-3.5" />}
+              onClick={() => setZoom(true)}
+            />
+          )}
           <CanvasToolbarButton
             label={t.actions.download}
             icon={<Download className="size-3.5" />}
@@ -1345,7 +1366,10 @@ function MediaGenNode({
       body={{
         field: "prompt",
         value: data.prompt ?? "",
-        placeholder: t.composer.promptPlaceholder,
+        placeholder:
+          kind === "audio"
+            ? t.composer.audioPromptPlaceholder
+            : t.composer.promptPlaceholder,
       }}
       // 模型区紧跟提示词：确认了"用什么料"，接着是"用哪个模型出"；"出"（Generate）落在底栏右端
       modelControls={
@@ -1388,7 +1412,7 @@ function MediaGenNode({
       {/* 灯箱挂在 NodeShell **外面**：卡面只剩画面时（mediaOnly）壳内的正文整段不渲染，
           放在里面会连它一起被跳过——表现为双击与「看大图」都没反应。
           它本身走 Portal 渲染到 body，挂在哪一层都不影响显示。 */}
-      {asset.status === "ready" && (
+      {asset.status === "ready" && kind !== "audio" && (
         <NodeMediaDialog
           open={zoom}
           onOpenChange={setZoom}
@@ -1422,6 +1446,18 @@ function VideoGenNode({ data, selected, dragging }: NodeProps) {
       dragging={!!dragging}
       nodeType="video_gen"
       kind="video"
+    />
+  );
+}
+
+function AudioGenNode({ data, selected, dragging }: NodeProps) {
+  return (
+    <MediaGenNode
+      data={data as NodeData}
+      selected={!!selected}
+      dragging={!!dragging}
+      nodeType="audio_gen"
+      kind="audio"
     />
   );
 }
@@ -1671,6 +1707,7 @@ export const nodeTypes: NodeTypes = {
   audio_upload: AudioUploadNode,
   image_gen: ImageGenNode,
   video_gen: VideoGenNode,
+  audio_gen: AudioGenNode,
   video_concat: VideoConcatNode,
 };
 

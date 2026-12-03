@@ -78,24 +78,26 @@ export interface MediaToolBackend {
  * 值一律 string：目录里的取值本来就是字符串（"8"、"16:9"、"true"），校验按原值比对；
  * 刻意不在 zod 层收窄取值：zod 拒会抛异常废掉一整轮，交给服务端校验后回一条可改正的错误。
  */
+const mediaParamsShape = {
+  aspect_ratio: z
+    .string()
+    .optional()
+    .describe('画幅比例，如 "16:9" / "16x9" / "adaptive"'),
+  resolution: z
+    .string()
+    .optional()
+    .describe('清晰度，如 "2K" / "1080p" / "medium"'),
+  duration: z.string().optional().describe('视频时长（秒），字符串，如 "8"'),
+  with_audio: z
+    .string()
+    .optional()
+    .describe('视频是否带音频："true" / "false"'),
+  background: z.string().optional().describe('背景，如 "transparent"'),
+  quality: z.string().optional().describe('画质档，如 "medium"'),
+};
+
 export const mediaParamsSchema = z
-  .object({
-    aspect_ratio: z
-      .string()
-      .optional()
-      .describe('画幅比例，如 "16:9" / "16x9" / "adaptive"'),
-    resolution: z
-      .string()
-      .optional()
-      .describe('清晰度，如 "2K" / "1080p" / "medium"'),
-    duration: z.string().optional().describe('视频时长（秒），字符串，如 "8"'),
-    with_audio: z
-      .string()
-      .optional()
-      .describe('视频是否带音频："true" / "false"'),
-    background: z.string().optional().describe('背景，如 "transparent"'),
-    quality: z.string().optional().describe('画质档，如 "medium"'),
-  })
+  .object(mediaParamsShape)
   .optional()
   .describe(
     '档位参数，值必须取自 list_media_models 里该模型的 values（模型没有的维度不要传）。不传的必填项自动取第一个值',
@@ -147,6 +149,34 @@ type GenerateInput = z.infer<typeof generateSchema>;
 
 const audioParam = (desc: string) => z.string().optional().describe(desc);
 
+/** 音频模型的档位键（配音工具与画布的音频生成节点共用）：aigc.catalog 的 AUDIO_PARAM_FIELDS 会提交的字段 */
+const audioParamsShape = {
+  voice_id: audioParam('预置音色（minimax-speech 必填），如 "Calm_Woman"'),
+  emotion: audioParam('情感，如 "happy" / "neutral"'),
+  language_boost: audioParam('语言增强，如 "Chinese" / "English" / "auto"'),
+  format: audioParam('输出格式，如 "mp3" / "wav"'),
+  sample_rate: audioParam('采样率，如 "24000"'),
+  bitrate: audioParam('比特率，如 "128000"'),
+  audio_channel: audioParam('声道："1" 单声道 / "2" 立体声'),
+  speech_rate: audioParam('seed-audio 语速，区间 -50~100，"0" 原速'),
+  loudness_rate: audioParam('seed-audio 音量，区间 -50~100'),
+  pitch_rate: audioParam('音调，区间 -12~12'),
+  speed: audioParam('minimax-speech 语速，区间 0.5~2，"1" 原速'),
+  volume: audioParam('minimax-speech 音量，区间 0.01~10'),
+};
+
+/**
+ * 画布生成节点的档位：图 / 视频的维度 + 音频的维度（节点是哪种就用哪一组，服务端按所选模型校验）。
+ * 同样写死成显式键而不是 z.record（见 mediaParamsSchema）；zod 对象会丢掉没声明的键，
+ * 所以音频节点要用的键必须列在这里，否则会被悄悄去掉。
+ */
+export const nodeParamsSchema = z
+  .object({ ...mediaParamsShape, ...audioParamsShape })
+  .optional()
+  .describe(
+    '档位参数，值必须取自 list_media_models 里该模型的 values 或 range（模型没有的维度不要传）。image_gen / video_gen 用画幅、清晰度、时长等；audio_gen 用音色（voice_id）、情感、语速等。不传的必填项自动取第一个值',
+  );
+
 /**
  * 配音入参：与图 / 视频共用 prompt / model / channel / referenceVersionIds / count 的语义，
  * params 换成音频维度——同样写死成显式键而不是 z.record（Gemini 不认 propertyNames，见上），
@@ -160,20 +190,7 @@ const generateAudioSchema = generateSchema.extend({
       '要念的文本（已与用户确认）。seed-audio 中文单次约 400 字内，更长请分段多次生成',
     ),
   params: z
-    .object({
-      voice_id: audioParam('预置音色（minimax-speech 必填），如 "Calm_Woman"'),
-      emotion: audioParam('情感，如 "happy" / "neutral"'),
-      language_boost: audioParam('语言增强，如 "Chinese" / "English" / "auto"'),
-      format: audioParam('输出格式，如 "mp3" / "wav"'),
-      sample_rate: audioParam('采样率，如 "24000"'),
-      bitrate: audioParam('比特率，如 "128000"'),
-      audio_channel: audioParam('声道："1" 单声道 / "2" 立体声'),
-      speech_rate: audioParam('seed-audio 语速，区间 -50~100，"0" 原速'),
-      loudness_rate: audioParam('seed-audio 音量，区间 -50~100'),
-      pitch_rate: audioParam('音调，区间 -12~12'),
-      speed: audioParam('minimax-speech 语速，区间 0.5~2，"1" 原速'),
-      volume: audioParam('minimax-speech 音量，区间 0.01~10'),
-    })
+    .object(audioParamsShape)
     .optional()
     .describe(
       '档位参数，值必须取自 list_media_models(type=audio) 里该模型的 values 或 range（模型没有的维度不要传）。不传的必填项自动取第一个值',

@@ -41,7 +41,9 @@ import {
   clampNodeLabel,
   collectGenerationInputs,
   collectVideoSources,
+  GEN_NODE_MEDIA,
   isCanvasNodeType,
+  isGenNodeType,
   isUploadNodeType,
   NODE_LABEL_MAX,
   nodeLabelLength,
@@ -116,17 +118,15 @@ function deriveOutputs(
         : [];
     case 'image_gen':
     case 'video_gen':
-    // eslint-disable-next-line no-fallthrough -- 三者产出形状一致，共用下面这一段
+    case 'audio_gen':
+    // eslint-disable-next-line no-fallthrough -- 四者产出形状一致，共用下面这一段
     case 'video_concat':
       return media?.status === 'done'
         ? [
             {
-              // 出视频的有两种：生成与拼接。漏掉后者会让它对外声称自己产出图片，
-              // 下游连线（video_gen 收 image 当首帧）与再一次拼接都会接错。
-              type:
-                type === 'video_gen' || type === 'video_concat'
-                  ? 'video'
-                  : 'image',
+              // 生成节点按 GEN_NODE_MEDIA（图 / 视频 / 音频）；拼接也出视频——漏掉它会让它对外声称
+              // 自己产出图片，下游连线（video_gen 收 image 当首帧）与再一次拼接都会接错。
+              type: type === 'video_concat' ? 'video' : GEN_NODE_MEDIA[type],
               content: media.id,
             },
           ]
@@ -358,13 +358,13 @@ export class CanvasService {
         HttpStatus.NOT_FOUND,
       );
     }
-    if (node.type !== 'image_gen' && node.type !== 'video_gen') {
+    if (!isGenNodeType(node.type)) {
       throw new BusinessException(
         ErrorCodes.CANVAS_EDGE_INVALID,
         HttpStatus.BAD_REQUEST,
       );
     }
-    // 提示词是节点自己的字段（入边只提供参考图）
+    // 提示词是节点自己的字段（入边只提供参考素材）；音频节点的提示词就是要念 / 要生成的内容
     const prompt = node.prompt?.trim() ?? '';
     if (!prompt) {
       throw new BusinessException(
@@ -380,7 +380,7 @@ export class CanvasService {
     const { generationId } = await this.media.createGeneration(
       id,
       userId,
-      node.type === 'video_gen' ? 'video' : 'image',
+      GEN_NODE_MEDIA[node.type],
       prompt,
       inputs.referenceVersionIds.length
         ? inputs.referenceVersionIds

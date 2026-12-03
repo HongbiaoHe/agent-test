@@ -43,10 +43,24 @@ const CHANNELS: AigcChannel[] = [
   { channel: 'byteplus', models: [seedance15] },
 ];
 
+// 音频模型：最多 3 段参考音频（仿音色）或 1 张图（按画面配旁白），两者互斥
+const seedAudio = aigcModelSchema.parse({
+  model_alias: 'seed-audio-1.0',
+  display_name: 'Seed Audio 1.0',
+  type: 'audio',
+  image_input_number: 1,
+  audio_input_number: 3,
+  params: [],
+});
+const AUDIO_CHANNELS: AigcChannel[] = [
+  { channel: 'byteplus', models: [seedAudio] },
+];
+
 function service() {
   // cast-at-injection：只用到 listChannels
   return new AigcService({
-    listChannels: () => Promise.resolve(CHANNELS),
+    listChannels: (type: string) =>
+      Promise.resolve(type === 'audio' ? AUDIO_CHANNELS : CHANNELS),
   } as unknown as AigcClient);
 }
 
@@ -54,6 +68,62 @@ const counts = (image: number, video = 0, audio = 0) => ({
   image,
   video,
   audio,
+});
+
+describe('音频生成节点的参考素材（画布）', () => {
+  it('prepareNodeConfig：只连了图 → 带 1 张；同时连了参考音频 → 图不带（互斥），音频按上限截', async () => {
+    const onlyImage = await service().prepareNodeConfig('audio', {
+      model: 'seed-audio-1.0',
+      referenceCounts: counts(2, 0, 0),
+    });
+    expect(onlyImage).toMatchObject({ ok: true, dropped: counts(1, 0, 0) });
+
+    const mixed = await service().prepareNodeConfig('audio', {
+      model: 'Seed Audio 1.0',
+      referenceCounts: counts(1, 0, 4),
+    });
+    expect(mixed).toMatchObject({
+      ok: true,
+      config: { channel: 'byteplus', model: 'seed-audio-1.0' },
+      // 图 1 张全部不带；音频 4 段只带前 3 段
+      dropped: counts(1, 0, 1),
+    });
+  });
+
+  it('prepareSubmission：有参考音频时把参考图去掉，顺序不变；只有图时照常带', async () => {
+    const ref = (type: 'image' | 'audio', n: number) => ({
+      type,
+      role: 'reference' as const,
+      url: `https://cdn.example/${type}-${n}`,
+    });
+    const config = { channel: 'byteplus', model: 'seed-audio-1.0', params: {} };
+    const mixed = await service().prepareSubmission({
+      type: 'audio',
+      config,
+      references: [ref('image', 1), ref('audio', 1), ref('audio', 2)],
+    });
+    expect(mixed.kept).toEqual([false, true, true]);
+    expect(mixed.references.map((r) => r.url)).toEqual([
+      'https://cdn.example/audio-1',
+      'https://cdn.example/audio-2',
+    ]);
+
+    const onlyImage = await service().prepareSubmission({
+      type: 'audio',
+      config,
+      references: [ref('image', 1)],
+    });
+    expect(onlyImage.kept).toEqual([true]);
+  });
+
+  it('视频任务不受影响：图与音频照常各按各的上限', async () => {
+    const r = await service().prepareNodeConfig('video', {
+      model: 'veo-3.1',
+      params: { duration: '8' },
+      referenceCounts: counts(2, 0, 0),
+    });
+    expect(r).toMatchObject({ ok: true, dropped: counts(0) });
+  });
 });
 
 describe('AigcService.prepareNodeConfig', () => {

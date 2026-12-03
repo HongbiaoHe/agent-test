@@ -117,7 +117,7 @@ const CANVAS_ENTRIES: Entry[] = [
   { name: 'delete_node', title: '画布：删节点', description: '删除一个节点（询问权限要确认）' },
   { name: 'clear_canvas', title: '画布：清空', description: '删除全部节点与连线（询问权限要确认）' },
   { name: 'set_node_model', title: '画布：设模型', description: '给生成节点设模型与档位' },
-  { name: 'generate_media_node', title: '画布：生成', description: '触发生成节点出图 / 出视频（询问权限要确认）' },
+  { name: 'generate_media_node', title: '画布：生成', description: '触发生成节点出图 / 出视频 / 出音频（询问权限要确认）' },
   { name: 'merge_video_node', title: '画布：拼接', description: '触发视频拼接节点（询问权限要确认）' },
   { name: 'set_clip_order', title: '画布：拼接顺序', description: '调整拼接节点的成片顺序' },
   { name: 'inspect_node_media', title: '画布：查看产物', description: '查看节点产物（图 / 视频 / 音频）的内容描述，用来检查生成结果' },

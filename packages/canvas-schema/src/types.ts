@@ -42,6 +42,7 @@ export type CanvasNodeType =
   | 'audio_upload'
   | 'image_gen'
   | 'video_gen'
+  | 'audio_gen'
   | 'video_concat';
 
 export const CANVAS_NODE_TYPES: readonly CanvasNodeType[] = [
@@ -50,6 +51,7 @@ export const CANVAS_NODE_TYPES: readonly CanvasNodeType[] = [
   'audio_upload',
   'image_gen',
   'video_gen',
+  'audio_gen',
   'video_concat',
 ] as const;
 
@@ -63,9 +65,23 @@ export function isCanvasNodeType(v: unknown): v is CanvasNodeType {
 /**
  * 节点端口上流动的资源类型。连线合法性与 outputs 形状都以它为单位。
  * 去掉 text 节点后没有任何节点再产出文本，故这里也不再有 'text'——提示词是生成节点
- * 自己的字段，不是端口上流动的资源。audio 只来自上传（画布没有生成音频的节点）。
+ * 自己的字段，不是端口上流动的资源。audio 来自上传音频或音频生成节点。
  */
 export type CanvasIoType = 'image' | 'video' | 'audio';
+
+/** 生成节点：调 aigc 的模型出图 / 出视频 / 出音频（配音、音乐），提示词是节点自己的 prompt 字段。 */
+export type CanvasGenNodeType = 'image_gen' | 'video_gen' | 'audio_gen';
+
+/** 生成节点 → 它产出的资产类型（= 输出端口类型，也是向 aigc 提交时的媒体类型）。 */
+export const GEN_NODE_MEDIA: Record<CanvasGenNodeType, CanvasIoType> = {
+  image_gen: 'image',
+  video_gen: 'video',
+  audio_gen: 'audio',
+};
+
+export function isGenNodeType(v: string): v is CanvasGenNodeType {
+  return v in GEN_NODE_MEDIA;
+}
 
 /** 上传节点：每种只收一类文件，输出类型固定（连线合法性因此仍能按节点类型静态判断）。 */
 export type CanvasUploadNodeType =
@@ -122,6 +138,8 @@ export const CANVAS_NODE_IO: Record<
   audio_upload: { inputs: [], outputs: ['audio'] },
   image_gen: { inputs: ['image'], outputs: ['image'] },
   video_gen: { inputs: ['image', 'video', 'audio'], outputs: ['video'] },
+  // 音频生成：参考音频（模仿音色）或一张图（按画面配旁白），能用哪种、几个看所选模型；产出可以给 video_gen 当参考
+  audio_gen: { inputs: ['audio', 'image'], outputs: ['audio'] },
   video_concat: { inputs: ['video'], outputs: ['video'] },
 };
 

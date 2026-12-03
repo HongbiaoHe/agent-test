@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   FileMusic,
   FileVideoCamera,
   Film,
@@ -41,6 +42,10 @@ export const NODE_META: Record<
   video_gen: {
     Icon: Film,
     tone: "var(--node-video)",
+  },
+  audio_gen: {
+    Icon: AudioLines,
+    tone: "var(--node-audio)",
   },
   video_concat: {
     Icon: Layers,

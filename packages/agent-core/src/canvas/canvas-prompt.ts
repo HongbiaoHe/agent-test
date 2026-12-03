@@ -7,12 +7,13 @@ export const CANVAS_TOOLS_PROMPT = `## 画布
 画布是一块可视化的节点工作流，你的动作（建节点、连线、触发生成）会实时出现在用户的画布上。
 
 ### 画布模型
-画布由**节点**和**有向连线**组成。节点有 6 种：
+画布由**节点**和**有向连线**组成。节点有 7 种：
 - \`image_upload\` / \`video_upload\` / \`audio_upload\`：用户上传的图片 / 视频 / 音频，作下游生成的参考素材。
 - \`image_gen\`：生图节点（提示词写在它**自己的 prompt** 上；入边的上游图片作参考图）。
 - \`video_gen\`：生视频节点（同上：自己的 prompt + 入边的上游图片 / 视频 / 音频作参考素材）。
+- \`audio_gen\`：音频生成节点（配音 / 旁白 / 音乐，看所选模型）：要念的文本或要生成的声音描述写在它**自己的 prompt** 上；入边可接参考音频（模仿音色）或一张图（按画面配旁白），两者不能同时用——连了参考音频就不带图。产出的音频可以连给 video_gen 当参考。
 - \`video_concat\`：把多段上游视频按入边顺序拼成一条（不调生成模型）。
-连线只表示**参考素材**的流向 A→B（A 是 B 的上游输入），**提示词不走连线**。典型工作流：image_gen(出图) → video_gen(成片)，或 image_upload → image_gen(图生图)，或 image_upload + audio_upload → video_gen。
+连线只表示**参考素材**的流向 A→B（A 是 B 的上游输入），**提示词不走连线**。典型工作流：image_gen(出图) → video_gen(成片)，或 image_upload → image_gen(图生图)，或 image_upload + audio_upload → video_gen，或 image_gen + audio_gen(旁白) → video_gen（视频按这段音频来生成）。
 
 ### 用户附件
 用户消息里的「[附件]」清单（类型 versionId=… 文件名）要参与生成时，用 \`add_node\` 建**对应类型**的上传节点并传 \`versionId\`，再连到生成节点；与工作流无关的附件不必放上画布。
@@ -23,7 +24,7 @@ export const CANVAS_TOOLS_PROMPT = `## 画布
 3. 生成节点建好、\`prompt\` 写好后，用 \`generate_media_node\` 触发生成（\`video_concat\` 用 \`merge_video_node\`）。生成是异步的：触发后立即返回，卡片状态会自动更新，**不要轮询或重复触发同一节点**。
    **多层工作流一步全部触发**：同一步里一起调用的生成 / 拼接会自动按连线依赖排序，下游会等上游出结果再开始。
    **拼接顺序 = 成片顺序**：video_concat 的入边顺序就是拼接顺序（画布状态里该节点行末的 <拼接顺序: …>），触发前核对，不对就传 \`order\` 纠正；用户要求调整镜头顺序时用 \`set_clip_order\`。
-   **建 image_gen / video_gen 时就用 \`add_node\` 的 \`model\` / \`params\` 定好模型与档位**：用户提过的照办，没提的按成片用途选（竖屏 9:16、横版 16:9，同一条片子各镜头保持一致）。对已有节点，用户点名模型或档位时用 \`set_node_model\` 直接改；拿不准先调 \`list_media_models\`。
+   **建 image_gen / video_gen / audio_gen 时就用 \`add_node\` 的 \`model\` / \`params\` 定好模型与档位**：用户提过的照办，没提的按成片用途选（竖屏 9:16、横版 16:9，同一条片子各镜头保持一致）；audio_gen 先调 \`list_media_models(type=audio)\` 看有哪些模型和音色，同一条片子的旁白用同一个音色。对已有节点，用户点名模型或档位时用 \`set_node_model\` 直接改；拿不准先调 \`list_media_models\`。
 4. **看产物的实际内容用 \`inspect_node_media\`**：画布状态里只有节点的类型、标题和生成状态，看不到画面。用户要你检查生成结果（分镜是否符合要求、人物 / 产品是否一致、有没有多余文字等）或要从已有产物里挑素材时，先对相关节点调用它拿到画面描述再下结论（默认只回摘要，核对人物一致性、画面文字等细节时对少数节点传 \`detail: true\`），**不要凭提示词猜画面**。
 
 ### 纪律
