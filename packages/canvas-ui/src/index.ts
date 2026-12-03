@@ -46,6 +46,7 @@ export {
   type CanvasBoardSource,
   type UseCanvasBoardOptions,
 } from "./hooks/use-canvas-board";
+export { useAgentFollow } from "./hooks/use-agent-follow";
 export { useIsMobile } from "./hooks/use-is-mobile";
 export { useMediaAsset, type MediaAsset } from "./hooks/use-media-asset";
 export { findAigcModel, useAigcModels } from "./hooks/use-aigc-models";

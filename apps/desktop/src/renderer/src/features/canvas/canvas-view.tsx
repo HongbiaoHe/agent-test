@@ -9,6 +9,7 @@ import {
   FlowCanvas,
   type CanvasLocale,
   type CanvasPlatform,
+  useAgentFollow,
 } from '@agent-test/canvas-ui';
 import { TooltipProvider } from '@agent-test/ui/tooltip';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -19,6 +20,7 @@ import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { agent } from '@/lib/agent-client';
 import { fetchMediaAssetBlob } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -125,6 +127,8 @@ export function CanvasWorkspace({
   );
   const doc = useCanvasDocument(canvasId, locale);
   const { board, snapshot } = doc;
+  // agent 操控期间视野要不要跟着它走（记在本机，与网页端同一个开关）
+  const [followAgent, setFollowAgent] = useAgentFollow();
 
   const lock = board.activeLock;
   const status = lock
@@ -145,6 +149,21 @@ export function CanvasWorkspace({
             <Lock className="size-3 shrink-0" />
             <span className="max-w-72 truncate">{status}</span>
           </Badge>
+        )}
+        {status && (
+          <label
+            className="app-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+            title={t(followAgent ? 'canvas.view.autoFocusOn' : 'canvas.view.autoFocusOff')}
+          >
+            {t('canvas.view.autoFocus')}
+            <Switch
+              size="sm"
+              aria-label={t('canvas.view.autoFocus')}
+              checked={followAgent}
+              onCheckedChange={setFollowAgent}
+              data-testid="canvas-follow-agent"
+            />
+          </label>
         )}
         <div className="flex-1" />
         {trailing}
@@ -179,6 +198,7 @@ export function CanvasWorkspace({
                   onResumeMedia={board.resumeMedia}
                   onUploadNodeFile={board.uploadNodeFile}
                   loading={doc.isLoading}
+                  followAgent={followAgent}
                   focusNodeIds={board.focusNodeIds}
                   onSetFocus={board.setFocus}
                   onAddConnectedNode={board.addNode}

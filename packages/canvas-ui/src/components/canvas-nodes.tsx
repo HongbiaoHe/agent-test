@@ -44,6 +44,11 @@ import { cn } from "@agent-test/ui/utils";
 
 import type { CanvasMessages } from "../i18n/messages";
 import { useCanvasT } from "../i18n/use-canvas-t";
+import {
+  AgentArrivalFx,
+  AgentNodeFxContext,
+  AgentWorkFx,
+} from "./agent-activity";
 import { useMediaAsset } from "../hooks/use-media-asset";
 import { placeholderAspect } from "../lib/aigc-params";
 import { knownAspect, rememberAspect } from "../lib/media-aspect";
@@ -189,6 +194,8 @@ function NodeShell({
   const { focusedNodeIds, selectedCount, readOnly, multiSelecting, groupSelect } =
     useContext(CanvasEditorContext);
   const focused = focusedNodeIds.has(nodeId);
+  // agent 刚对这个节点做了事（新建 / 更新 / 接线）：动画期间有值，演完自动清掉
+  const agentFx = useContext(AgentNodeFxContext).get(nodeId);
   // 单选中的节点才进入可编辑态：标题就地可改，提示词面板浮出。
   // 两种情况不进：多选手势进行中（框到第一个节点时面板就弹出来挡路），
   // 以及选区是「按组选的」（那一个是被挑进组里的，该出多选工具条）。
@@ -196,9 +203,11 @@ function NodeShell({
     selected && selectedCount <= 1 && !multiSelecting && !groupSelect;
 
   return (
+    <>
     <div
       className={cn(
         "canvas-node group/node w-64 rounded-lg border border-border bg-card text-card-foreground",
+        agentFx?.kind === "arrive" && "canvas-node--arriving",
         // 拖线中：接不了的节点整体压暗、能接的描一圈自己的端口色，
         // 于是「这根线能落在哪」在松手之前就看得见
         fit === "invalid" && "canvas-node--muted",
@@ -263,6 +272,18 @@ function NodeShell({
 
       {hasSource && <PlusHandle nodeId={nodeId} kind="source" />}
     </div>
+    {/* 鼠标与发光方框放在卡片旁边而不是里面：卡片入场时自己被裁着揭开，放里面会一起被裁掉 */}
+    {agentFx?.kind === "arrive" && <AgentArrivalFx color={agentFx.color} />}
+    {/* key=seq：同一个节点接连被改时，每次都从头演一遍 */}
+    {agentFx?.kind === "work" && (
+      <AgentWorkFx
+        key={agentFx.seq}
+        nodeId={nodeId}
+        seq={agentFx.seq}
+        color={agentFx.color}
+      />
+    )}
+    </>
   );
 }
 

@@ -3,6 +3,7 @@
 import {
   CanvasPlatformProvider,
   FlowCanvas,
+  useAgentFollow,
   useIsMobile,
   type CanvasPlatform,
 } from "@agent-test/canvas-ui";
@@ -52,6 +53,8 @@ export function CanvasShell({ sessionId }: { sessionId: string | null }) {
   // 收起完全走 CSS（内容保持挂载）：useCanvas 在本组件、CanvasChat 收起也不卸载，
   // socket 订阅与 agent 执行不受影响——"只是收起，不影响功能"。
   const c = useCanvas(sessionId);
+  // agent 操控期间视野要不要跟着它走：开关在顶部的状态胶囊里，记在本机
+  const [followAgent, setFollowAgent] = useAgentFollow();
   // 清空会话记录的二次确认弹窗
   const [confirmClear, setConfirmClear] = useState(false);
   // 面板开合状态不在这儿——在 CanvasFloatingLayer 里。放在 shell 里的话每次开合都会把
@@ -129,6 +132,7 @@ export function CanvasShell({ sessionId }: { sessionId: string | null }) {
             onResumeMedia={c.resumeMedia}
             onUploadNodeFile={c.uploadNodeFile}
             loading={c.isLoading}
+            followAgent={followAgent}
             focusNodeIds={c.focusNodeIds}
             onSetFocus={c.setFocus}
             onAddConnectedNode={c.addConnectedNode}
@@ -142,6 +146,8 @@ export function CanvasShell({ sessionId }: { sessionId: string | null }) {
             saveStates={c.saveStates}
             busy={c.busy}
             desktopLock={c.desktopLock}
+            followAgent={followAgent}
+            onFollowAgentChange={setFollowAgent}
             mockMedia={c.mockMedia}
             mockMediaAvailable={c.mockMediaAvailable}
             onMockMediaChange={c.setMockMedia}

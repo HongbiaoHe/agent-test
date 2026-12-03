@@ -42,6 +42,7 @@ import { edgeTypes, type FlowEdgeData } from "./canvas-edges";
 import { ConnectDropMenu, type ConnectDrop } from "./connect-drop-menu";
 import { applyMagnet, releaseMagnet } from "./handle-magnet";
 import { SelectionToolbar } from "./selection-toolbar";
+import { AgentNodeFxContext, useAgentActivity } from "./agent-activity";
 import { nodeTypes } from "./canvas-nodes";
 import { CanvasZoomControls } from "./canvas-zoom-controls";
 
@@ -373,6 +374,11 @@ export interface FlowCanvasProps {
   ) => Promise<{ versionId: string }>;
   /** 快照还没落地：此时节点为空是"还没加载"，不是"这块画布是空的" */
   loading: boolean;
+  /**
+   * agent 操控期间视野是否跟着它刚做的改动走（见 FitOnChange）。缺省为开；
+   * 宿主把它接到状态条里的开关上（useAgentFollow），关掉后视野留在用户自己摆的位置。
+   */
+  followAgent?: boolean;
   /** 「加入对话」圈定的节点 id（空 = 关注整块画布） */
   focusNodeIds: string[];
   /** 设置 / 清空圈定（传空数组即取消） */
@@ -420,6 +426,7 @@ function FlowCanvasInner({
   onResumeMedia,
   onUploadNodeFile,
   loading,
+  followAgent = true,
   focusNodeIds,
   onSetFocus,
   onAddConnectedNode,
@@ -500,6 +507,10 @@ function FlowCanvasInner({
     setEdges((prev) => syncRfEdges(prev, canvas));
   }, [canvas, setEdges]);
 
+  // agent / MCP 操控期它刚做的事（新建 / 更新节点、连线）：演一段鼠标 + 光效（见 agent-activity.tsx）。
+  // 取 canvas 而不是 react-flow 的 nodes：后者晚一拍才同步，节点第一次渲染时就得知道自己在入场
+  const agentActivity = useAgentActivity(canvas, readOnly, loading);
+
   // 用 join 出的字符串做依赖：父级每次渲染都会给一个新数组，直接依赖数组会让 memo 永远失效
   const focusKey = focusNodeIds.join("|");
   const focusSet = useMemo(
@@ -524,12 +535,14 @@ function FlowCanvasInner({
       const data: FlowEdgeData = e.data ?? {};
       const active =
         data.busy === true || selected.has(e.source) || selected.has(e.target);
+      // agent 刚接上的线：演一遍描线光效
+      const agentFx = agentActivity.edges.get(e.id);
       // 无变化就返回原对象，避免每次渲染都给 react-flow 换新引用
-      return active === (data.active ?? false)
+      return active === (data.active ?? false) && agentFx === data.agentFx
         ? e
-        : { ...e, data: { ...data, active } };
+        : { ...e, data: { ...data, active, agentFx } };
     });
-  }, [edges, selectedKey]);
+  }, [edges, selectedKey, agentActivity.edges]);
 
   /**
    * 这一份选区是「按组选的」还是「点开来编辑的」。
@@ -788,6 +801,7 @@ function FlowCanvasInner({
       onPointerLeave={onCanvasPointerLeave}
     >
       <CanvasEditorContext.Provider value={editor}>
+      <AgentNodeFxContext.Provider value={agentActivity.nodes}>
       <ReactFlow
         nodes={nodes}
         edges={flowEdges}
@@ -926,9 +940,10 @@ function FlowCanvasInner({
         <FitOnChange
           nodeIdsKey={nodes.map((n) => n.id).join("|")}
           edgeTargetsKey={edges.map((e) => `${e.id}>${e.target}`).join("|")}
-          active={readOnly}
+          active={readOnly && followAgent}
         />
       </ReactFlow>
+      </AgentNodeFxContext.Provider>
       </CanvasEditorContext.Provider>
       {/* 空画布：给一句话说清怎么开始。不画插画、不放大图标——画布本身才是主角 */}
       {!loading && nodes.length === 0 && (

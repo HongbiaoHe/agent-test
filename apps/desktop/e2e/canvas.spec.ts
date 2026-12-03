@@ -66,12 +66,16 @@ test('画布：列表新建 → 改名 → 右侧对话里本机 agent 建节点
     await first.getByRole('textbox').press('Enter');
     const panel = page.getByTestId('canvas-chat-panel');
     await expect(panel.getByRole('button', { name: '停止' })).toBeVisible({ timeout: 30_000 });
+    // agent 加的节点带入场动画：一枚鼠标把节点拉开、带一圈方框，拉满后消失
+    await expect(view.getByTestId('agent-arrival').first()).toBeVisible({ timeout: 150_000 });
     // 跑的过程中画布实时出现节点（agent-host 转发的 canvas_patch）
     await expect(view.locator('.react-flow__node')).toHaveCount(2, { timeout: 150_000 });
     const approvals = await waitTurn(page, { approve: false });
     expect(approvals, 'agent 不应发起任何需要审批的操作（生成 / 删除）').toBe(0);
     await expect(page.getByTestId('approval-panel')).toHaveCount(0);
     await expect(view.locator('.react-flow__edge')).toHaveCount(1, { timeout: 30_000 });
+    await expect(view.getByTestId('agent-arrival')).toHaveCount(0);
+    await expect(view.locator('.canvas-node--arriving')).toHaveCount(0);
     // agent 操作期间画布按新节点自动聚焦：两张卡都在视野里（不需要用户自己去找）
     await expect(view.locator('.react-flow__node').filter({ hasText: '镜头一' })).toBeInViewport();
     await expect(view.locator('.react-flow__node').filter({ hasText: '镜头二' })).toBeInViewport();
@@ -87,9 +91,19 @@ test('画布：列表新建 → 改名 → 右侧对话里本机 agent 建节点
     );
     await input.press('Enter');
     const approval = page.getByTestId('approval-panel');
+    // agent 改已有节点：节点上亮起光效、鼠标在上面干活（不是新建时的拉开）
+    await expect(view.getByTestId('agent-working').first()).toBeVisible({ timeout: 120_000 });
+    await expect(view.getByTestId('agent-arrival')).toHaveCount(0);
     await expect(approval).toBeVisible({ timeout: 120_000 });
     await expect(view.locator('.react-flow__node').filter({ hasText: '镜头一A' })).toBeVisible({ timeout: 20_000 });
     await expect(view.getByTestId('canvas-lock-status')).toBeVisible({ timeout: 20_000 });
+    // agent 操控期间状态旁边有「自动聚焦」开关：默认开，可关可开（选择记在本机，这里测完拨回开）
+    const follow = page.getByTestId('canvas-follow-agent');
+    await expect(follow).toBeChecked();
+    await follow.click();
+    await expect(follow).not.toBeChecked();
+    await follow.click();
+    await expect(follow).toBeChecked();
     await page.screenshot({ path: join(screens, 'canvas-2b-approval-locked.png') });
     await approval.getByRole('button', { name: '拒绝', exact: true }).click();
     expect(await waitTurn(page, { approve: false })).toBe(0);

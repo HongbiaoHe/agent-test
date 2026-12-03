@@ -357,6 +357,151 @@ test("build structure by hand: nodes, prompts, model settings, edge; survives re
   await expectNoGeneration(page, id);
 });
 
+// agent 动作动画：画布被 agent 占用期间，它新建的节点由一枚鼠标拉开；它更新的节点、接上的线，
+// 亮起同色光效、鼠标在节点上走几处干活；演完都消失。同时在演的几处颜色互不相同。
+// 以「desktop 本机 agent」的身份走 canvas-agent 接口占用画布并操作——不经模型，时序可控；只改结构，不生成。
+test("agent activity on the canvas: new nodes are drawn in, updates and new edges get a working cursor", async ({
+  page,
+}) => {
+  const id = await createCanvas(page, `E2E Activity ${uniqueTag()}`);
+  createdCanvases.push(id);
+  await openCanvas(page, id, false);
+  const arrival = page.getByTestId("agent-arrival");
+  const working = page.getByTestId("agent-working");
+  const edgeGlow = page.getByTestId("agent-edge");
+  const arriving = page.locator(".canvas-node--arriving");
+  const colorsOf = (fx: Locator) => fx.evaluateAll((els) => els.map((el) => el.getAttribute("data-color")));
+  const holderId = `e2e-${uniqueTag()}`;
+  const asAgent = (op: Record<string, unknown>) =>
+    apiOk<{ patch: { node?: { id: string } } }>(page, `/canvas-agent/${id}/ops`, {
+      method: "POST",
+      body: { holderId, op },
+    });
+  const addAsAgent = async (type: string, label: string, x: number): Promise<string> => {
+    const { patch } = await asAgent({ op: "add_node", type, label, x, y: 0 });
+    if (!patch.node) throw new Error("add_node returned no node");
+    return patch.node.id;
+  };
+
+  await apiOk(page, `/canvas-agent/${id}/lock`, { method: "POST", body: { holderId, label: "E2E Agent" } });
+  try {
+    // 占用到了页面上（工作光晕出现）再动手
+    await expect(page.locator(".canvas-working-overlay")).toBeVisible();
+
+    // 1) 新建：三个节点同时入场，各有一枚鼠标 + 方框，颜色互不相同；卡片自己处在「被拉开」的状态
+    const [shot, narration, clip] = await Promise.all([
+      addAsAgent("image_gen", "Shot", 0),
+      addAsAgent("audio_gen", "Narration", 340),
+      addAsAgent("video_gen", "Clip", 680),
+    ]);
+    await expect(arrival).toHaveCount(3);
+    await expect(arriving).toHaveCount(3);
+    expect(new Set(await colorsOf(arrival)).size).toBe(3);
+    // 拉满后鼠标与方框消失，节点留在画布上
+    await expect(arrival).toHaveCount(0, { timeout: 5_000 });
+    await expect(arriving).toHaveCount(0);
+    await expect(page.locator(".react-flow__node")).toHaveCount(3);
+
+    // 2) 更新：两个节点同时被改 → 各亮起一处「干活」（不是拉开），颜色不同；演完消失
+    await Promise.all([
+      asAgent({ op: "update_node", nodeId: shot, prompt: "an orange cat on a windowsill" }),
+      asAgent({ op: "update_node", nodeId: narration, label: "Voice-over" }),
+    ]);
+    await expect(working).toHaveCount(2);
+    await expect(flowNode(page, shot).getByTestId("agent-working")).toHaveCount(1);
+    await expect(flowNode(page, narration).getByTestId("agent-working")).toHaveCount(1);
+    expect(new Set(await colorsOf(working)).size).toBe(2);
+    await expect(arrival).toHaveCount(0);
+    await expect(arriving).toHaveCount(0);
+    await expect(working).toHaveCount(0, { timeout: 5_000 });
+
+    // 3) 连线：新连线描一遍光，鼠标在目标节点上干活，两者同色；演完消失、连线留着
+    await asAgent({ op: "add_edge", source: narration, target: clip });
+    await expect(edgeGlow).toHaveCount(1);
+    await expect(flowNode(page, clip).getByTestId("agent-working")).toHaveCount(1);
+    await expect(working).toHaveCount(1);
+    const glowColor = await edgeGlow.evaluate((el) => getComputedStyle(el).stroke);
+    const cursorColor = await working.locator("svg").evaluate((el) => getComputedStyle(el).fill);
+    expect(glowColor).toBe(cursorColor);
+    await expect(edgeGlow).toHaveCount(0, { timeout: 5_000 });
+    await expect(working).toHaveCount(0);
+    await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+
+    // 4) 挪位置也是 agent 的动作（update_node 带坐标）：同样演一段干活
+    await asAgent({ op: "update_node", nodeId: shot, x: 0, y: 220 });
+    await expect(flowNode(page, shot).getByTestId("agent-working")).toHaveCount(1);
+    await expect(working).toHaveCount(0, { timeout: 5_000 });
+  } finally {
+    await apiOk(page, `/canvas-agent/${id}/unlock`, { method: "POST", body: { holderId } });
+  }
+
+  // 没被占用时用户自己加的节点：直接出现，不演
+  await expect(page.locator(".canvas-working-overlay")).toHaveCount(0);
+  const box = await page.locator(".react-flow").boundingBox();
+  if (!box) throw new Error("canvas is not laid out");
+  const mine = await addNodeAt(page, id, box.x + 120, box.y + 160, "Image");
+  await expect(flowNode(page, mine.id).locator(".canvas-node")).not.toHaveClass(/canvas-node--arriving/);
+  await expect(arrival).toHaveCount(0);
+  await expect(working).toHaveCount(0);
+});
+
+// 状态胶囊里的「Auto-focus」开关：agent 操控期间视野要不要跟着它刚建的节点走。默认开，选择记在本机。
+// 同样以「desktop 本机 agent」的身份占用画布并加节点，不经模型、不生成。
+test("auto-focus switch in the agent status pill: off keeps the view still, on follows new nodes; remembered", async ({
+  page,
+}) => {
+  const id = await createCanvas(page, `E2E Follow ${uniqueTag()}`);
+  createdCanvases.push(id);
+  await openCanvas(page, id, false);
+  const holderId = `e2e-${uniqueTag()}`;
+  const lock = () =>
+    apiOk(page, `/canvas-agent/${id}/lock`, { method: "POST", body: { holderId, label: "E2E Agent" } });
+  const addAsAgent = (label: string, x: number, y: number) =>
+    apiOk(page, `/canvas-agent/${id}/ops`, {
+      method: "POST",
+      body: { holderId, op: { op: "add_node", type: "image_gen", label, x, y } },
+    });
+  const viewport = () => page.locator(".react-flow__viewport").evaluate((el) => getComputedStyle(el).transform);
+  const arrival = page.getByTestId("agent-arrival");
+  const follow = page.getByRole("switch", { name: "Auto-focus on agent changes" });
+
+  await lock();
+  try {
+    // 胶囊出现时开关就在里面，默认开
+    await expect(page.getByText("Desktop agent is editing")).toBeVisible();
+    await expect(follow).toBeChecked();
+    await addAsAgent("First", 0, 0);
+    await expect(arrival).toHaveCount(1);
+    await expect(arrival).toHaveCount(0, { timeout: 5_000 });
+
+    // 关掉：记在本机，刷新后还是关的
+    await follow.click();
+    await expect(follow).not.toBeChecked();
+    await page.reload();
+    await waitCanvasReady(page);
+    await lock();
+    await expect(follow).not.toBeChecked();
+
+    // 关着的时候 agent 在很远的地方建节点：节点照样入场，视野不动
+    await expect(flowNode(page, (await getCanvas(page, id)).nodes[0].id)).toBeVisible();
+    const still = await viewport();
+    await addAsAgent("Far away", 3000, 2000);
+    await expect(arrival).toHaveCount(1);
+    await expect(arrival).toHaveCount(0, { timeout: 5_000 });
+    expect(await viewport()).toBe(still);
+
+    // 打开：再建一个远处的节点，视野跟过去
+    await follow.click();
+    await expect(follow).toBeChecked();
+    await addAsAgent("Other side", -3000, -2000);
+    await expect.poll(viewport, { timeout: 5_000 }).not.toBe(still);
+  } finally {
+    await apiOk(page, `/canvas-agent/${id}/unlock`, { method: "POST", body: { holderId } });
+  }
+  // 没有 agent 在操控时胶囊与开关一起消失
+  await expect(follow).toHaveCount(0);
+});
+
 test("agent builds the workflow in review mode without generating", async ({ page }, testInfo) => {
   test.setTimeout(540_000);
   const tag = `E2EMARK${uniqueTag()}`;
@@ -381,6 +526,10 @@ test("agent builds the workflow in review mode without generating", async ({ pag
   await composerInput.press("Enter");
   expect((await posted).ok()).toBe(true);
   expect((await getCanvas(page, id)).approvalMode).toBe("review");
+  // 跑起来后顶栏的「Agent working」胶囊里带着自动聚焦开关，默认开
+  await expect(page.getByRole("switch", { name: "Auto-focus on agent changes" })).toBeChecked({
+    timeout: 30_000,
+  });
 
   // 等这一轮结束；中途停下来等审批 / 提问就拒绝（审批）或让它按结构继续（提问）
   const deadline = Date.now() + 480_000;
