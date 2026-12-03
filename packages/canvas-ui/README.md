@@ -39,7 +39,7 @@
 
 ## 样式
 
-`src/canvas.css`（节点卡片 / 端口 / 连线强调 / agent 工作光晕 / 节点身份色 token `--node-*`、`--edge-selected`）
+`src/canvas.css`（节点卡片 / 端口 / 连线强调 / agent 工作光效 / 节点身份色 token `--node-*`、`--edge-selected`）
 由 `FlowCanvas` 模块自己 import（排在 `@xyflow/react/dist/style.css` 之前），宿主不用再引。
 也以 `@agent-test/canvas-ui/canvas.css` 导出，供只用零件不用 `FlowCanvas` 的场景。
 
@@ -47,6 +47,8 @@
 
 - `CanvasPlatformProvider` / `useCanvasPlatform` / `CanvasPlatform` / `CanvasLocale` / `CanvasUploadOptions`
 - `FlowCanvas` / `FlowCanvasProps` / `CanvasEditorContext` / `NodeContentPatch` / `ConnectMenuRequest` / `SaveState`
+  - `FlowCanvasProps.agentGlowOrigin`（`AgentGlowOrigin`：`"left" | "right"`，缺省 right）：agent 工作光效从哪一侧涌入，
+    宿主按 agent 对话在画布的哪一侧传（web 看对话面板的停靠侧 / 浮动位置，desktop 整页视图传 right、对话旁侧栏传 left）
 - 外壳也会用到的板上件：`CanvasSaveStatus`、`CanvasIsland*`、`CanvasToolbar*`、`NODE_META` / `NodeTypeIcon`
 - hooks：`useIsMobile`、`useMediaAsset`、`useAigcModels` / `findAigcModel`、`resolveNodeInputs`
 - i18n：`useCanvasT`、`CANVAS_MESSAGES`、`CanvasMessages`；服务端组件可走无副作用的子路径
