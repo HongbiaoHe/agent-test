@@ -78,7 +78,7 @@
   animation: canvas-media-shimmer 1.6s ease-in-out infinite;
 }
 
-/* agent 工作光效（AgentGlow，iOS 风格的边缘光）：光从触发侧涌入、整屏铺色，收拢成沿四边的彩色光环。
+/* agent 工作光效（AgentGlow，iOS 风格的边缘光）：光环从触发侧沿四边扩散，收拢成一圈彩色光环（不整屏铺色）。
    逐帧的厚度、颜色、模糊都由组件用 rAF 直接写到这些层的内联样式上，这里只定结构。
    光环带的做法：.ring 用 padding 定四边带宽，mask 挖掉内容区，只留一圈；外层 .wrap 做模糊
    （filter 先于 mask 生效，所以模糊得放在外层，内缘才是柔的）。pointer-events:none 不挡交互。 */
@@ -94,15 +94,6 @@
   position: absolute;
   inset: 0;
 }
-/* 涌入那一下的底色雾：用页面底色，亮色下是一层白雾、暗色下是一层压暗，两种主题都成立 */
-.canvas-agent-glow__haze {
-  background: var(--background);
-  opacity: 0;
-}
-/* 彩光铺色叠两遍：一遍正常叠加给底色染色，一遍滤色（screen）把深色文字 / 图标染成粉、青（白底不变） */
-.canvas-agent-glow__tint {
-  mix-blend-mode: screen;
-}
 .canvas-agent-glow__ring {
   position: absolute;
   inset: 0;
@@ -113,6 +104,36 @@
 /* 光环最内侧的一层乳白晕：同样用页面底色，亮色下把彩光柔成粉彩，暗色下不会糊成一圈灰 */
 .canvas-agent-glow__ring--milk {
   background: color-mix(in oklch, var(--background) 55%, transparent);
+}
+
+/* 小地图（CanvasMinimap）：浮在左下角开关键的正上方，外观对齐画布浮岛（card 底 + 细边 + 投影）。
+   颜色全走 token：节点是压淡的前景色块，视口外的区域蒙一层底色，当前视口用 ring 色描边。
+   只覆盖 react-flow 的非 default 变量，它自己的 .react-flow 默认值不用管先后顺序。 */
+.canvas-minimap {
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-mask-background-color: color-mix(in oklch, var(--background) 65%, transparent);
+  --xy-minimap-mask-stroke-color: var(--ring);
+  --xy-minimap-mask-stroke-width: 2;
+  --xy-minimap-node-background-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent);
+  --xy-minimap-node-stroke-color: transparent;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 4px);
+  box-shadow: 0 10px 15px -3px oklch(0 0 0 / 0.1), 0 4px 6px -4px oklch(0 0 0 / 0.1);
+}
+.canvas-minimap svg {
+  display: block;
+}
+/* 位置要压过 react-flow 的 .react-flow__panel { margin: 15px }（它的样式表排在本文件之后，同权重会赢）：
+   开关键岛高 46px（9×4 键 + 内边距 + 边框）+ 下边距 12px + 间隔 8px */
+.react-flow__panel.canvas-minimap {
+  margin: 0 0 66px 12px;
+}
+/* 手机上开关键放大到 44px，岛高 54px */
+@media (max-width: 767px) {
+  .react-flow__panel.canvas-minimap {
+    margin-bottom: 74px;
+  }
 }
 
 /* 画布节点。

@@ -5,7 +5,7 @@
  * 厚度单位：录屏 1260px 宽下的像素，渲染时乘 GLOW_PX_SCALE 换成 CSS 像素）。
  * 录屏里光从**右侧**触发；左侧触发由组件整体水平镜像得到，数据只有这一份。
  *
- * 阶段：1.78s 起出现（彩光从触发侧涌入、整屏铺色）→ 2.9s 收拢成边框光环 →
+ * 阶段：1.78s 起出现（光环从触发侧沿四边扩散，不整屏铺色）→ 2.9s 收拢成边框光环 →
  * 之后在 2.9–6.8s 这段里往返播放（颜色漂移、呼吸）→ 结束时四边按测得的先后顺序退回边缘。
  */
 
@@ -38,12 +38,6 @@ export const THICKNESS: Record<GlowSide, Keys> = {
 };
 /** 光环整体亮度（四边平均饱和度换算） */
 export const GAIN: Keys = [[1.78, 0],[1.85, .55],[1.95, 1],[2.1, 1],[2.5, .97],[3.0, .93],[3.7, .96],[4.3, 1],[4.6, .93],[4.8, .88],[5.4, .84],[5.6, .82],[5.8, .87],[6.0, .85],[6.7, .9],[6.8, .88]];
-/** 出现阶段：整屏蒙一层底色雾、粉光从触发侧上方铺进来、青色光团横扫过去 */
-export const HAZE: Keys = [[1.83, 0], [1.9, .08], [1.97, .15], [2.05, .15], [2.2, .06], [2.4, 0]];
-export const PINK: Keys = [[1.8,0],[1.86,.55],[1.95,.9],[2.05,.75],[2.2,.35],[2.45,0]];
-export const CYAN: Keys = [[1.84,0],[1.9,.6],[1.97,1],[2.15,.85],[2.35,.4],[2.6,0]];
-export const CYAN_X: Keys = [[1.84,140],[1.9,120],[1.95,95],[2.0,25],[2.1,2],[2.5,0]];
-export const CYAN_Y: Keys = [[1.84,46],[1.9,54],[1.95,62],[2.0,54],[2.1,52],[2.5,60]];
 /** 光从触发侧向整圈扩散：光环外面套一个逐渐张开的椭圆遮罩（单位 %） */
 export const SPREAD: Keys = [[1.78,0],[1.85,30],[1.92,75],[2.0,150],[2.06,260]];
 export const SPREAD_UNTIL = 2.06;
@@ -212,38 +206,17 @@ function anchorRgb(j: number, t: number, light: number, shift: number): [number,
  * 每次触发随机的一组「开场」：录屏只有一段配色，每次都从同一处开始就总是同一个颜色先出现。
  * - offset：从实测配色时间轴的哪一秒开始播（之后照常往前流动、往返）
  * - shift：12 个锚点沿周长轮转几格（哪种颜色先落在触发侧）
- * - wash：涌入那一下的两团铺色 [横扫的光团, 触发侧上方的光] 的色相，从光环里出现过的颜色里挑
  */
 export interface GlowVariant {
   offset: number;
   shift: number;
-  wash: readonly [number, number];
 }
-
-/** 涌入铺色的几组搭配（HSL 色相）：录屏原版是青 + 粉，其余几组同样取自光环里实测出现过的颜色，不含绿 / 黄 */
-const WASH_PAIRS: ReadonlyArray<readonly [number, number]> = [
-  [188, 318],
-  [285, 15],
-  [200, 335],
-  [345, 250],
-  [265, 190],
-  [320, 215],
-];
-
-/** 上一次用的铺色搭配：紧挨着的两次触发不抽同一组（否则连着两次看起来一模一样） */
-let lastWash = -1;
 
 export function randomVariant(random: () => number = Math.random): GlowVariant {
   const span = PALETTE_TO - PALETTE_FROM;
-  // 从除上一组之外的几组里等概率抽：先在 n-1 个位置里抽，落在上一组及之后就顺移一格
-  const pool = lastWash < 0 ? WASH_PAIRS.length : WASH_PAIRS.length - 1;
-  let wash = Math.floor(random() * pool);
-  if (lastWash >= 0 && wash >= lastWash) wash++;
-  lastWash = wash;
   return {
     offset: random() * 2 * span,
     shift: Math.floor(random() * 12),
-    wash: WASH_PAIRS[wash] ?? [188, 318],
   };
 }
 

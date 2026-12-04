@@ -602,6 +602,48 @@ test("auto-focus switch in the agent status pill: off keeps the view still, on f
   await expect(follow).toHaveCount(0);
 });
 
+// 缩放范围 0.2–5 倍：缩放按钮一直点到底，停在上下限
+test("canvas zoom is clamped to 0.2x – 5x", async ({ page }) => {
+  const id = await createCanvas(page, `E2E Zoom ${uniqueTag()}`);
+  createdCanvases.push(id);
+  await openCanvas(page, id, false);
+  const zoom = () =>
+    page.locator(".react-flow__viewport").evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+  const zoomOut = page.getByRole("button", { name: "Zoom out" });
+  const zoomIn = page.getByRole("button", { name: "Zoom in" });
+  for (let i = 0; i < 15; i++) await zoomOut.click();
+  await expect.poll(zoom).toBeCloseTo(0.2, 3);
+  for (let i = 0; i < 25; i++) await zoomIn.click();
+  await expect.poll(zoom).toBeCloseTo(5, 3);
+});
+
+// 左下角小地图开关：默认收起；点开后小地图浮在开关键正上方（不压住按钮），再点收起
+test("minimap toggles from the bottom-left button", async ({ page }) => {
+  const id = await createCanvas(page, `E2E Minimap ${uniqueTag()}`);
+  createdCanvases.push(id);
+  await openCanvas(page, id, false);
+  const toggle = page.getByRole("button", { name: "Minimap", exact: true });
+  const minimap = page.locator(".react-flow__minimap");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(minimap).toHaveCount(0);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(minimap).toBeVisible();
+  const mapBox = await minimap.boundingBox();
+  const btnBox = await toggle.boundingBox();
+  const flowBox = await page.locator(".react-flow").first().boundingBox();
+  if (!mapBox || !btnBox || !flowBox) throw new Error("missing layout boxes");
+  // 在画布左下角、按钮上方
+  expect(mapBox.y + mapBox.height).toBeLessThanOrEqual(btnBox.y);
+  expect(mapBox.x - flowBox.x).toBeLessThan(40);
+  expect(flowBox.y + flowBox.height - (btnBox.y + btnBox.height)).toBeLessThan(40);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(minimap).toHaveCount(0);
+});
+
 // agent 工作光效从对话所在的一侧涌入：对话停靠左侧 → 从左边，停靠右侧 → 从右边；占用结束后光效退场卸载。
 // 以「desktop 本机 agent」的身份占用画布，不经模型、不生成。
 test("agent working glow enters from the side the chat panel is docked on, and leaves when the agent stops", async ({
@@ -635,6 +677,9 @@ test("agent working glow enters from the side the chat panel is docked on, and l
     await expect.poll(flowTransform, { timeout: 3_000 }).toBe("none");
     await expect(glow).toHaveAttribute("data-origin", "left");
     await expect(glow).toHaveAttribute("data-state", "active");
+    // 只有四周的三层光环，没有整屏铺色（从触发侧横扫过来的光团）
+    await expect(glow.locator(":scope > div")).toHaveCount(3);
+    await expect(glow.locator(":scope > div:not(.canvas-agent-glow__wrap)")).toHaveCount(0);
     // 镜像：左侧触发是整层水平翻转
     await expect(glow).toHaveCSS("transform", "matrix(-1, 0, 0, 1, 0, 0)");
     await expect.poll(ringPadding, { timeout: 5_000 }).toBeGreaterThan(0);

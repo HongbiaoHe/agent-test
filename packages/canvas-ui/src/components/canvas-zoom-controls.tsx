@@ -48,7 +48,8 @@ export function CanvasZoomControls() {
         icon={<Maximize className="size-4" />}
         label={t.zoom.fitView}
         tooltipSide="top"
-        onClick={() => void fitView({ padding: 0.2 })}
+        // 适应窗口最多放到 2 倍：画布上限放宽到 5 倍后，节点很少时不至于一张卡铺满屏
+        onClick={() => void fitView({ padding: 0.2, maxZoom: 2 })}
       />
     </Panel>
   );

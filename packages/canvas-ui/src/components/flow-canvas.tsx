@@ -45,6 +45,7 @@ import { SelectionToolbar } from "./selection-toolbar";
 import { AgentNodeFxContext, useAgentActivity } from "./agent-activity";
 import { AgentGlow, type AgentGlowOrigin } from "./agent-glow";
 import { nodeTypes } from "./canvas-nodes";
+import { CanvasMinimap } from "./canvas-minimap";
 import { CanvasZoomControls } from "./canvas-zoom-controls";
 
 /** 点端口「+」时告诉画布：从哪个节点、往哪个方向、在屏幕的哪个点接新节点。 */
@@ -817,6 +818,9 @@ function FlowCanvasInner({
       <div className="absolute inset-0 overflow-clip">
       <ReactFlow
         ref={flowRef}
+        // 缩放范围 0.2–5 倍（react-flow 默认 0.5–2）：大工作流要能缩小看全貌，细看分镜要能放得更大
+        minZoom={0.2}
+        maxZoom={5}
         nodes={nodes}
         edges={flowEdges}
         nodeTypes={nodeTypes}
@@ -924,6 +928,7 @@ function FlowCanvasInner({
       >
         <Background />
         <CanvasZoomControls />
+        <CanvasMinimap />
         {/* 首帧聚焦：快照落地后补一次 fitView（修"切画布空白"） */}
         <FitOnFirstLoad count={nodes.length} />
         {/* 选区工具条：≥2 个，或「按组选中」的单个（shift 点选/框选出来的那一个，

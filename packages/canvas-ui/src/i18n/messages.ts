@@ -40,6 +40,7 @@ const en = {
     zoomIn: "Zoom in",
     zoomOut: "Zoom out",
     fitView: "Fit view",
+    minimap: "Minimap",
   },
   selection: {
     inChatContext: "In chat context",
@@ -243,6 +244,7 @@ const zhCN: CanvasMessages = {
     zoomIn: "放大",
     zoomOut: "缩小",
     fitView: "适应画布",
+    minimap: "小地图",
   },
   selection: {
     inChatContext: "已加入对话",
@@ -436,6 +438,7 @@ const zhHant: CanvasMessages = {
     zoomIn: "放大",
     zoomOut: "縮小",
     fitView: "符合畫布",
+    minimap: "小地圖",
   },
   selection: {
     inChatContext: "已加入對話",

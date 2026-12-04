@@ -38,11 +38,14 @@ export function CanvasIslandButton({
   icon,
   label,
   tooltipSide = "bottom",
+  pressed,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
   tooltipSide?: "top" | "bottom" | "left" | "right";
+  /** 开关键：传了就带 aria-pressed，按下时保持高亮 */
+  pressed?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -52,12 +55,14 @@ export function CanvasIslandButton({
           <button
             type="button"
             aria-label={label}
+            aria-pressed={pressed}
             onClick={onClick}
             className={cn(
               "flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground max-md:size-11",
               "transition-colors duration-200 hover:bg-accent hover:text-foreground",
               "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
               "motion-reduce:transition-none",
+              pressed && "bg-accent text-foreground",
             )}
           />
         }

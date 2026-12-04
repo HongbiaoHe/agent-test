@@ -2,14 +2,9 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import {
   APPEAR_FROM,
-  CYAN,
-  CYAN_X,
-  CYAN_Y,
   DEFORM_UNTIL,
   GAIN,
   GLOW_PX_SCALE,
-  HAZE,
-  PINK,
   PRESS,
   PRESS_DEG,
   PUSH,
@@ -49,7 +44,7 @@ type Phase =
 const BAND_MUL = { milk: 1.4, glow: 0.72, core: 0.28 } as const;
 
 /**
- * agent 操控画布时的边缘光效（iOS 风格）：光从触发侧涌入、整屏铺色，收拢成沿四边的彩色光环，
+ * agent 操控画布时的边缘光效（iOS 风格）：光环从触发侧沿四边扩散成一圈彩色光环（不整屏铺色），
  * 颜色沿一圈连续流动、偶有呼吸；结束时四边先后退回边缘。时间轴与配色见 agent-glow-timeline.ts。
  *
  * 逐帧更新直接写 DOM 样式（rAF），不经 React 渲染：每帧重渲染会把整块画布拖进 reconcile。
@@ -85,9 +80,6 @@ export function AgentGlow({
   }, [active, origin]);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const hazeRef = useRef<HTMLDivElement>(null);
-  const washRef = useRef<HTMLDivElement>(null);
-  const tintRef = useRef<HTMLDivElement>(null);
   const milkWrapRef = useRef<HTMLDivElement>(null);
   const milkRef = useRef<HTMLDivElement>(null);
   const glowWrapRef = useRef<HTMLDivElement>(null);
@@ -98,16 +90,13 @@ export function AgentGlow({
   useEffect(() => {
     if (!visible) return;
     const root = rootRef.current;
-    const haze = hazeRef.current;
-    const wash = washRef.current;
-    const tint = tintRef.current;
     const milkWrap = milkWrapRef.current;
     const milk = milkRef.current;
     const glowWrap = glowWrapRef.current;
     const glow = glowRef.current;
     const coreWrap = coreWrapRef.current;
     const core = coreRef.current;
-    if (!root || !haze || !wash || !tint || !milkWrap || !milk || !glowWrap || !glow || !coreWrap || !core) {
+    if (!root || !milkWrap || !milk || !glowWrap || !glow || !coreWrap || !core) {
       return;
     }
 
@@ -131,7 +120,7 @@ export function AgentGlow({
     let lastSides: Record<GlowSide, number> = { top: 0, right: 0, bottom: 0, left: 0 };
     let lastGain = 0;
     let lastTime = APPEAR_FROM;
-    // 每次触发随机一组开场配色（起始颜色、哪种颜色先落在触发侧、涌入铺色的搭配），不再每次都是同一个颜色先出现
+    // 每次触发随机一组开场配色（起始颜色、哪种颜色先落在触发侧），不再每次都是同一个颜色先出现
     let variant: GlowVariant = randomVariant();
 
     /** 一层光环带：四边厚度独立；内缘在圆角处是「容器圆角 + 0.9×带宽」的大圆弧——
@@ -165,23 +154,6 @@ export function AgentGlow({
       const mask =
         t > SPREAD_UNTIL ? "none" : `radial-gradient(${sp}% ${(sp * 0.55).toFixed(1)}% at 100% 35%, #000 55%, transparent 100%)`;
       for (const w of [milkWrap, glowWrap, coreWrap]) w.style.maskImage = mask;
-
-      // 涌入时的整屏铺色：一团光从触发侧上方铺进来、另一团横扫（两色每次随机挑一组，录屏原版是粉 + 青）；
-      // tint 层用滤色把深色内容染上颜色
-      haze.style.opacity = kf(HAZE, t).toFixed(3);
-      const pink = kf(PINK, t);
-      const cyan = kf(CYAN, t);
-      // 录屏是竖屏手机：铺色的尺寸与横扫距离都按「一个手机屏宽」pw 换算，只铺在触发侧那一块；
-      // 直接用百分比的话，放到横向的大画布上会变成一条横贯全屏的宽带
-      const pw = Math.min(size.w, size.h * 0.74);
-      const cx = size.w - pw + (kf(CYAN_X, t) / 100) * pw;
-      const washBg = (a: number) =>
-        pink + cyan < 0.001
-          ? "none"
-          : `radial-gradient(${(1.15 * pw).toFixed(0)}px ${(0.27 * size.h).toFixed(0)}px at ${cx.toFixed(0)}px ${kf(CYAN_Y, t).toFixed(1)}%, hsl(${variant.wash[0]} 100% 66% / ${(cyan * a).toFixed(3)}), transparent 75%),` +
-            `radial-gradient(${(1.2 * pw).toFixed(0)}px ${(0.48 * size.h).toFixed(0)}px at 100% 8%, hsl(${variant.wash[1]} 100% 72% / ${(pink * a).toFixed(3)}), transparent 72%)`;
-      wash.style.background = washBg(0.7);
-      tint.style.background = washBg(1);
     };
 
     const sidesAt = (t: number): Record<GlowSide, number> => ({
@@ -295,12 +267,9 @@ export function AgentGlow({
       data-origin={origin}
       data-state={active ? "active" : "leaving"}
       aria-hidden
-      // 录屏里光从右侧触发；左侧触发 = 整体水平镜像（扩散起点、横扫方向、消失先后都跟着翻过来）
+      // 录屏里光从右侧触发；左侧触发 = 整体水平镜像（扩散起点、消失先后都跟着翻过来）
       style={origin === "left" ? { transform: "scaleX(-1)" } : undefined}
     >
-      <div ref={hazeRef} className="canvas-agent-glow__haze" />
-      <div ref={washRef} className="canvas-agent-glow__wash" />
-      <div ref={tintRef} className="canvas-agent-glow__wash canvas-agent-glow__tint" />
       <div ref={milkWrapRef} className="canvas-agent-glow__wrap">
         <div ref={milkRef} className="canvas-agent-glow__ring canvas-agent-glow__ring--milk" />
       </div>
